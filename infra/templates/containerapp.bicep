@@ -1,6 +1,6 @@
-// Phase 6: Container Apps environment (in the VNet) and the Journal API app.
+// Phase 6a: Container Apps environment (in the VNet) and the Journal API app.
 //
-// Deployed by infra/06-app.sh. No secret values pass through this template:
+// Deployed by infra/06a-container-apps.sh. No secret values pass through this template:
 //   - DATABASE_URL and OPENAI_API_KEY are Key Vault references, which Container
 //     Apps resolves at runtime with the app's managed identity (and refreshes
 //     every 30 minutes, so rotating a secret needs no redeploy)

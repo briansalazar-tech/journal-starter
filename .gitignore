@@ -172,3 +172,5 @@ cython_debug/
 
 # Local Msc.
 local_commands.sh
+# Phase 6b manifest filled in by RENDER_ONLY=1 ./infra/06b-aks.sh (see infra/PORTAL-GUIDE.md)
+*.rendered.yaml

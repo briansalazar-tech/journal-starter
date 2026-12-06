@@ -23,7 +23,8 @@ Portal labels change from time to time. If a field has moved or been renamed, lo
 | 3 | `03-database.sh` | Azure Database for PostgreSQL flexible servers |
 | 4 | `04-admin.sh` | Virtual machines, Bastion, a psql session on the jumpbox |
 | 5 | `05-registry.sh` | Container registries (the image build still uses Docker) |
-| 6 | `06-app.sh` | Container Apps |
+| 6a | `06a-container-apps.sh` | Container Apps |
+| 6b | `06b-aks.sh` | Kubernetes services (AKS), as an alternative to 6a |
 
 ---
 
@@ -469,7 +470,7 @@ docker push acrjournaldevd5775.azurecr.io/journal-api:manual-1
 
 ---
 
-## Phase 6: the Container App
+## Phase 6a: the Container App
 
 ### Give the app identity its two secrets
 
@@ -584,7 +585,165 @@ Save, then select **Create** to deploy the new revision.
 
 The `ME_cae-journal-dev_...` resource group that appeared holds the environment's load balancer and public IP. Together those cost about $21.90 a month, the largest line on the bill.
 
-**Check:** on the app's **Overview**, open the **Application Url** and add `/docs` to the end. Then work through "Verify phase 6: all five requirements" in [README.md](README.md).
+**Check:** on the app's **Overview**, open the **Application Url** and add `/docs` to the end. Then work through "Verify phase 6a: all five requirements" in [README.md](README.md).
+
+---
+
+## Phase 6b: the app on AKS (alternative to phase 6a)
+
+This runs the same image on Azure Kubernetes Service. It needs phases 0–5, but not phase 6a.
+
+**It costs about $67 a month (about $2.20 a day) while the cluster exists.** The node VM, its disk, the load balancer and the public IPs go into a separate resource group that this project's budget doesn't cover. Stop the cluster when you aren't using it.
+
+### Network: a subnet for the cluster
+
+`snet-app` is delegated to Container Apps, so the cluster needs its own subnet.
+
+**Create the NSG.** Go to **Network security groups → Create**, name it `nsg-journal-dev-aks`, in `rg-journal-dev`, Central US. Add one inbound rule:
+
+| Priority | Name | Source | Destination | Service / port | Protocol | Action |
+|---|---|---|---|---|---|---|
+| 100 | `Allow-Http-From-Internet` | Service Tag `Internet` | Any | 80 | TCP | Allow |
+
+**Create the subnet.** Open `vnet-journal-dev` → **Subnets → + Subnet**:
+
+| Field | Value |
+|---|---|
+| Name | `snet-aks` |
+| Starting address / size | `10.20.4.0` / `/24` |
+| Network security group | `nsg-journal-dev-aks` |
+| Subnet delegation | None |
+
+**Let the cluster reach the database.** Open `nsg-journal-dev-db` → **Inbound security rules → Add**:
+
+| Priority | Name | Source | Destination | Port | Protocol | Action |
+|---|---|---|---|---|---|---|
+| 105 | `Allow-Postgres-From-AKS` | IP addresses `10.20.4.0/24` | IP addresses `10.20.1.0/28` | 5432 | TCP | Allow |
+
+**Concept:** the HTTP rule's destination is **Any** because the load balancer delivers packets still addressed to its own public IP, which isn't in `snet-aks`. Pods get addresses from a private overlay range that isn't part of the VNet. When a pod connects to PostgreSQL, the traffic leaves with its node's address in `snet-aks`, so this one database rule covers every pod.
+
+### Give the app identity its two secrets
+
+If you didn't do phase 6a, follow "Give the app identity its two secrets" there: **Key Vault Secrets User** for `id-journal-dev-app` on `database-url` and on `openai-api-key`.
+
+### Create the cluster
+
+Go to **Kubernetes services → Create → Kubernetes cluster**.
+
+**Basics**
+
+| Field | Value |
+|---|---|
+| Resource group | `rg-journal-dev` |
+| Cluster preset configuration | Dev/Test |
+| Kubernetes cluster name | `aks-journal-dev` |
+| Region | Central US |
+| Availability zones | None |
+| AKS pricing tier | Free |
+| Kubernetes version | the default |
+| Authentication and Authorization | Microsoft Entra ID authentication with Azure RBAC |
+| Local accounts | Disabled (on some portal versions this setting is on the **Security** tab) |
+
+**Node pools:** select the default pool (`agentpool`) to edit it.
+
+| Field | Value |
+|---|---|
+| Node pool name | `system` |
+| Mode | System |
+| Node size | `Standard_B2s` |
+| Scale method | Manual |
+| Node count | 1 |
+| OS disk type / size | Managed, 32 GiB (under **Optional settings**) |
+
+**Networking**
+
+| Field | Value |
+|---|---|
+| Network configuration | Azure CNI Overlay |
+| Bring your own virtual network | Yes: `vnet-journal-dev` / `snet-aks` |
+| Pod CIDR | `10.244.0.0/16` |
+| Network policy | None |
+
+**Integrations**
+
+| Field | Value |
+|---|---|
+| Container registry | `acrjournaldevd5775` |
+| Container insights / Managed Prometheus | Off |
+
+**Security** (some portal versions put these under **Advanced**)
+
+| Field | Value |
+|---|---|
+| Enable OIDC issuer | checked |
+| Enable workload identity | checked |
+| Enable secret store CSI driver | checked |
+
+**Advanced**
+
+| Field | Value |
+|---|---|
+| Infrastructure resource group | `rg-journal-dev-aks-nodes` |
+
+**Tags:** `project` = `journal`, `env` = `dev`, `managedBy` = `portal`.
+
+Select **Review + create**. It takes 10–15 minutes.
+
+The portal has no setting to turn off SSH to the node. The script does that with `--ssh-access disabled`; in the portal build, the node keeps an SSH key that you never receive. No NSG rule admits port 22, so the node still isn't reachable from the internet.
+
+**Concept:**
+- **Container registry** gives the node's *kubelet identity* `AcrPull`, so the node pulls images without a password.
+- **Container insights** stays off because it would quickly fill the Log Analytics workspace's 0.15 GB/day cap.
+
+### Access for you
+
+Open the cluster, then **Access control (IAM) → Add role assignment**. Assign **Azure Kubernetes Service RBAC Cluster Admin** to yourself.
+
+**Concept:** with local accounts disabled, the cluster has no admin password or certificate to fall back on. Every kubectl command signs in through Entra ID, and Azure RBAC decides what you can do. On your machine, `az aks get-credentials -g rg-journal-dev -n aks-journal-dev` followed by `kubelogin convert-kubeconfig -l azurecli` makes kubectl use your Azure CLI sign-in.
+
+### Let the pods sign in as the app identity
+
+On the cluster's **Overview** (or **Settings → Security configuration**), copy the **OIDC issuer URL**.
+
+Then open **Managed identities → `id-journal-dev-app` → Federated credentials → Add credential**:
+
+| Field | Value |
+|---|---|
+| Federated credential scenario | Kubernetes accessing Azure resources |
+| Cluster issuer URL | the OIDC issuer URL you copied |
+| Namespace | `journal` |
+| Service account | `journal-api` |
+| Name | `aks-journal-journal-api` |
+
+**Concept:** this is *workload identity*. Kubernetes gives each pod a signed token for its ServiceAccount. Entra ID accepts that token in exchange for a token for `id-journal-dev-app`, because this credential says to trust this cluster's issuer for this one ServiceAccount. No secret is stored anywhere to make that work.
+
+### Deploy the API
+
+The Kubernetes objects come from [templates/aks-app.yaml](templates/aks-app.yaml). To fill in your values (client ID, tenant, vault, image tag) without changing anything in Azure, run:
+
+```bash
+RENDER_ONLY=1 ./infra/06b-aks.sh > aks-app.rendered.yaml
+```
+
+Open the cluster, go to **Kubernetes resources → Workloads → Create → Apply a YAML**, paste the contents of that file, and select **Add**. Then delete the file; it holds no secrets, but it doesn't belong in the repo.
+
+It creates these objects:
+
+| Object | Purpose |
+|---|---|
+| Namespace `journal` | Keeps the app's objects together |
+| ServiceAccount `journal-api` | Annotated with the identity's client ID, so its pods sign in as `id-journal-dev-app` |
+| SecretProviderClass `journal-api-kv` | Names the two Key Vault secrets, and copies them into the Kubernetes Secret `journal-api-secrets` as `DATABASE_URL` and `OPENAI_API_KEY` |
+| Deployment `journal-api` | Two replicas, the same probes as phase 6a, and the Key Vault volume mounted |
+| Service `journal-api` | `LoadBalancer` on port 80, with the DNS name `journal-dev-d5775.centralus.cloudapp.azure.com` |
+
+**Concept:** the Secret is created only when a pod mounts the Key Vault volume. If a pod shows `CreateContainerConfigError` for a minute while the volume mounts, that's normal; Kubernetes retries.
+
+**Check:** under **Workloads**, `journal-api` shows 2/2 ready. Under **Services and ingresses**, `journal-api` has an external IP. Open `http://journal-dev-d5775.centralus.cloudapp.azure.com/docs`; the DNS name can take a minute or two to start working. Then work through "Verify phase 6b" in [README.md](README.md).
+
+### Stop the cluster when you're done for the day
+
+On the cluster's **Overview**, select **Stop**, and **Start** when you need it again. While stopped, the node VM doesn't bill, but its disk, the load balancer and the IPs still do, about $31 a month.
 
 ---
 

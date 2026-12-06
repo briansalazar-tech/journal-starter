@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Phase 6: the app tier.
+# Phase 6a: the app tier on Azure Container Apps (option A; option B is
+# phase 6b, AKS).
 #
 # Creates, from infra/templates/containerapp.bicep:
 #   - a Container Apps environment (workload profiles, Consumption) in snet-app,
@@ -215,4 +216,4 @@ log "Done"
 echo "API:  https://${FQDN}"
 echo "Docs: https://${FQDN}/docs"
 echo
-echo "Next: infra/README.md, 'Verify phase 6'."
+echo "Next: infra/README.md, 'Verify phase 6a'."

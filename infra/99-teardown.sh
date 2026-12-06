@@ -4,6 +4,9 @@
 # This is permanent and includes the PostgreSQL server and all journal data
 # (and the resource-group budget). You must type the group name to confirm.
 #
+# Also deletes the phase 6b AKS cluster, and with it the rg-journal-dev-aks-nodes
+# group that Azure manages for it.
+#
 # Not deleted: the subscription-wide budget, any AI resources outside this group, and
 # resource provider registrations (they are free).
 
@@ -39,3 +42,10 @@ echo
 echo "Key Vault ${KEY_VAULT} stays soft-deleted for ${KV_SOFT_DELETE_DAYS} days, with its secrets."
 echo "Re-running ./infra/02-secrets.sh within that time recovers it."
 echo "To delete it and its secrets for good instead: az keyvault purge --name ${KEY_VAULT}"
+# Phase 6b's node group (VM, disk, load balancer, IPs) is deleted with the cluster.
+if command -v kubectl >/dev/null 2>&1 && kubectl config get-contexts "$AKS_CLUSTER" >/dev/null 2>&1; then
+  echo
+  echo "Your kubeconfig still has the ${AKS_CLUSTER} context. Remove it with:"
+  echo "  kubectl config delete-context ${AKS_CLUSTER}; kubectl config delete-cluster ${AKS_CLUSTER}"
+  echo "  kubectl config delete-user clusterUser_${RG}_${AKS_CLUSTER}"
+fi

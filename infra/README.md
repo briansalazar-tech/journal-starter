@@ -5,6 +5,8 @@ Phased Azure CLI scripts that deploy the Journal API as two tiers:
 - an **app tier**: Azure Container Apps, serving public HTTPS
 - a **database tier**: Azure Database for PostgreSQL Flexible Server, reachable only from inside the virtual network
 
+Phase 6, the app tier, has two options that share phases 0–5: **6a** runs the API on Azure Container Apps, and **6b** runs the same image on **Azure Kubernetes Service (AKS)**. Run one of them. Running both works, but doubles the app-tier cost, and together their replicas can open more database connections than the B1ms server allows.
+
 Run one phase at a time and check its results before moving on.
 
 To build the same thing by hand, [PORTAL-GUIDE.md](PORTAL-GUIDE.md) walks through each phase in the Azure portal, using the same names and settings.
@@ -17,6 +19,15 @@ Internet ──HTTPS──► Container Apps env (snet-app 10.20.0.0/24)
                          ▲
                          │ TCP 5432
                     jumpbox VM, no public IP (snet-admin 10.20.2.0/29) ◄── Azure Bastion ◄── you (Azure portal, Entra ID)
+```
+
+With phase 6b, the app tier is an AKS cluster instead:
+
+```text
+Internet ──HTTP:80──► AKS load balancer ──► AKS node (snet-aks 10.20.4.0/24) ── pods (overlay 10.244.0.0/16)
+                                                  │ TCP 5432, TLS (from the node's IP)
+                                                  ▼
+                                             PostgreSQL Flexible Server (snet-db)
 ```
 
 ## Prerequisites
@@ -38,10 +49,11 @@ Every script prints the subscription, region and action, then asks before it cha
 | 3 | [03-database.sh](03-database.sh), [templates/postgres.bicep](templates/postgres.bicep) | PostgreSQL 17 Flexible Server (B1ms, private access only), `career_journal` database, you as Entra admin | About $17.70/month |
 | 4 | [04-admin.sh](04-admin.sh), [remote/jumpbox-setup.sh](remote/jumpbox-setup.sh) | Bastion (Developer, free), jumpbox VM with no public IP; schema, least-privilege `journal_app` role, `database-url` secret | About $1.50/month, plus $0.013/hour while the jumpbox runs |
 | 5 | [05-registry.sh](05-registry.sh) | Container Registry (Basic, no admin user), pull access for the app's identity; image build, local smoke test, push | About $5/month |
-| 6 | [06-app.sh](06-app.sh), [templates/containerapp.bicep](templates/containerapp.bicep) | Container Apps environment in `snet-app`, the API app (public HTTPS, always on), Key Vault references; app identity narrowed to its two secrets | About $26 to $36/month: the replica ($4–14) plus the environment's load balancer and public IP ($21.90) |
+| 6a | [06a-container-apps.sh](06a-container-apps.sh), [templates/containerapp.bicep](templates/containerapp.bicep) | Container Apps environment in `snet-app`, the API app (public HTTPS, always on), Key Vault references; app identity narrowed to its two secrets | About $26 to $36/month: the replica ($4–14) plus the environment's load balancer and public IP ($21.90) |
+| 6b | [06b-aks.sh](06b-aks.sh), [templates/aks-app.yaml](templates/aks-app.yaml) | Alternative to 6a: `snet-aks` and its NSG, an AKS cluster (Free tier, one B2s node, Entra sign-in only), workload identity to Key Vault; the API as a Kubernetes Deployment behind a public load balancer (HTTP) | About $67/month: node VM ($36), OS disk ($5), load balancer ($18), two public IPs ($7) |
 | 99 | [99-teardown.sh](99-teardown.sh) | Deletes the resource group and everything in it | — |
 
-Costs are pay-as-you-go prices for Central US, taken from the Azure Retail Prices API in November 2026.
+Costs are pay-as-you-go prices for Central US, taken from the Azure Retail Prices API in November 2026 (phase 6b: December 2026).
 
 ## Phase 0: before provisioning
 
@@ -83,7 +95,7 @@ az network nsg rule list -g rg-journal-dev --nsg-name nsg-journal-dev-db \
 **Expected results:**
 - `snet-app` is delegated to `Microsoft.App/environments`, and `snet-db` to `Microsoft.DBforPostgreSQL/flexibleServers`.
 - The DNS zone has one link, `link-vnet-journal-dev`, in state `Completed`.
-- The database NSG allows 5432 only from `10.20.0.0/24` and `10.20.2.0/29`, and denies the rest of the VNet at priority 4000.
+- The database NSG allows 5432 only from `10.20.0.0/24` and `10.20.2.0/29`, and denies the rest of the VNet at priority 4000. (After phase 6b it also allows `10.20.4.0/24`, the AKS subnet, at priority 105.)
 - None of the NSGs allow inbound internet traffic except the app tier, on ports 80 and 443.
 
 ## Phase 2: identity and secrets
@@ -120,7 +132,7 @@ az keyvault secret show --vault-name "$KV" -n pg-admin-password --query "length(
 **Expected results:**
 - `rbac` is `true` and `softDeleteDays` is `7`.
 - There's one role assignment: a `User` row for you, shown as your guest name (`...#EXT#@...onmicrosoft.com`), with `Key Vault Secrets Officer`.
-  - If you set this up before phase 6 existed, you'll also see a `ServicePrincipal` row with `Key Vault Secrets User`. That's the app identity's old vault-wide access, which phase 6 replaces with access to two secrets.
+  - If you set this up before phase 6 existed, you'll also see a `ServicePrincipal` row with `Key Vault Secrets User`. That's the app identity's old vault-wide access, which phase 6a replaces with access to two secrets.
 - You see three secret names (two if you skipped the AI key).
 - Each password length prints as `32`.
 - Your shell history doesn't contain any of the secret values.
@@ -240,7 +252,7 @@ It then sets up the database on the jumpbox through `az vm run-command`. That ru
 3. Creates the `journal_app` role. It can connect and read, insert, update and delete rows in `entries`, and nothing else. Only a SCRAM hash of its password is sent to the server, so the password can't end up in server logs or query statistics.
 4. Signs in as `journal_app` and prints what it can and can't do.
 
-Finally, it stores `database-url` in Key Vault for the Container App in phase 6, and deallocates the jumpbox. A deallocated VM costs only its disk. Set `JUMPBOX_KEEP_RUNNING=1` to leave it running. Either way, it shuts itself down daily at 06:00 UTC.
+Finally, it stores `database-url` in Key Vault for the app tier in phase 6 (6a or 6b), and deallocates the jumpbox. A deallocated VM costs only its disk. Set `JUMPBOX_KEEP_RUNNING=1` to leave it running. Either way, it shuts itself down daily at 06:00 UTC.
 
 ### Verify phase 4
 
@@ -323,7 +335,7 @@ The script creates:
 
 - **A container registry**, `acrjournaldevd5775`. It's the Basic tier, about $5/month. Its admin user is off, so the registry has no password.
   - You push with your Entra sign-in: `az acr login` exchanges it for a short-lived token.
-  - The app's managed identity gets `AcrPull` on this registry only. Phase 6 uses it to pull the image.
+  - The app's managed identity gets `AcrPull` on this registry only. Phase 6a uses it to pull the image.
 
 It then builds the image from the repo's [Dockerfile](../Dockerfile) for `linux/amd64` and smoke-tests it locally before pushing. The test runs the image against a throwaway PostgreSQL 17 container. It checks that the API starts as the non-root `app` user, creates an entry, lists it back, and that there's no `.env` in the image. The test containers are removed afterwards. Set `SKIP_SMOKE_TEST=1` to skip it.
 
@@ -367,11 +379,11 @@ docker image inspect "$ACR.azurecr.io/journal-api:$TAG" \
 - `curl` prints `HTTP/1.1 401 Unauthorized`.
 - The image shows `user=app`, and its revision matches `git rev-parse --short=12 HEAD`.
 
-## Phase 6: the app tier
+## Phase 6a: the app tier on Container Apps
 
 ```bash
-WHAT_IF=1 ./infra/06-app.sh   # optional: preview; changes nothing
-./infra/06-app.sh
+WHAT_IF=1 ./infra/06a-container-apps.sh   # optional: preview; changes nothing
+./infra/06a-container-apps.sh
 ```
 
 This takes 5–10 minutes the first time, mostly creating the environment. It creates:
@@ -389,7 +401,7 @@ Finally, it checks the app from the internet: `/docs` over HTTPS, the certificat
 
 To deploy a new image later, run phase 5, then this script again. Each new image becomes a new revision, and the old one is replaced once the new one passes its startup probe.
 
-### Verify phase 6: all five requirements
+### Verify phase 6a: all five requirements
 
 ```bash
 export MSYS_NO_PATHCONV=1   # Git Bash only; see Prerequisites
@@ -452,7 +464,7 @@ Close your terminal, sign out of Azure (`az logout`), and open `$URL/docs` in a 
 
 Open `$URL/docs` and work through each endpoint with **Try it out**: create, list, get by ID, update, delete, and `POST /entries/{entry_id}/analyze`. Each should behave as it does locally. The analyze call reaches your AI provider for real, so it uses a small amount of your API credit.
 
-To ship code changes, run `./infra/05-registry.sh` followed by `./infra/06-app.sh`.
+To ship code changes, run `./infra/05-registry.sh` followed by `./infra/06a-container-apps.sh`.
 
 To see the app's logs:
 
@@ -466,6 +478,136 @@ az containerapp logs show -g rg-journal-dev -n $APP --tail 50 --format text
 3. Each secret has a `keyVaultUrl` and no value. `DATABASE_URL` and `OPENAI_API_KEY` show a `secretRef`, not a value. The identity has three rows: `AcrPull` on the registry, and `Key Vault Secrets User` on `.../secrets/database-url` and on `.../secrets/openai-api-key`. Nothing at the vault level. gitleaks prints `Passed`.
 4. `min` is `1`. The entry is still there after the restart.
 5. Every endpoint matches its local behaviour, and analyze returns a real analysis.
+
+## Phase 6b: the app tier on AKS
+
+Option B for phase 6: the same image on Kubernetes instead of Container Apps. It needs phases 0–5 (the database, `database-url` secret and image), but not phase 6a.
+
+Install `kubectl` and `kubelogin` first. `az aks install-cli` installs both; on macOS you can use `brew install kubectl Azure/kubelogin/kubelogin` instead.
+
+```bash
+RENDER_ONLY=1 ./infra/06b-aks.sh   # optional: print the Kubernetes manifest it would apply; changes nothing
+./infra/06b-aks.sh
+```
+
+**Cost: about $67/month while the cluster exists**, on top of phases 3 and 5. That's more than the $40 project budget on its own. The node VM, its disk, the load balancer and the public IPs live in `rg-journal-dev-aks-nodes`, which Azure creates and manages for the cluster. That group is outside the budget's scope, so the budget alerts don't see this spending. Stop the cluster when you aren't using it (see below), and tear down when you're done.
+
+This takes 10–15 minutes the first time, mostly creating the cluster.
+
+**What the script creates in Azure:**
+
+- **`snet-aks` (`10.20.4.0/24`) with its own NSG, `nsg-journal-dev-aks`.** The NSG lets in HTTP on port 80 from the internet and nothing else. `snet-app` can't host AKS, because phase 1 delegates it to Container Apps.
+- **A rule on the database NSG:** `Allow-Postgres-From-AKS`, port 5432 from `snet-aks`, at priority 105.
+- **The AKS cluster, `aks-journal-dev`:**
+  - **Free tier and one `Standard_B2s` node** with a 32 GB OS disk. B2s is the smallest size AKS accepts for its system node.
+  - **Azure CNI Overlay networking.** Pods get addresses from a private range (`10.244.0.0/16`) that isn't part of the VNet. When a pod connects to PostgreSQL, the traffic leaves with its node's address in `snet-aks`, which is why the one database NSG rule covers every pod.
+  - **No SSH to the node, and Entra sign-in only.** Local admin accounts are off and Azure RBAC controls Kubernetes access. You get **Azure Kubernetes Service RBAC Cluster Admin** on this cluster. kubectl signs in with your Azure CLI token through `kubelogin`.
+  - **Workload identity and the Key Vault CSI driver** add-on.
+- **`AcrPull` on the registry for the cluster's kubelet identity.** The node pulls images with it, so there's no registry password.
+- **Workload identity for the app's managed identity, `id-journal-dev-app`:**
+  - A federated credential trusts tokens the cluster issues to the `journal-api` ServiceAccount in the `journal` namespace. Pods using that ServiceAccount sign in to Entra ID as `id-journal-dev-app`, with no password or key.
+  - The identity can read exactly two secrets, `database-url` and `openai-api-key`, the same as in phase 6a.
+
+**Then it applies [templates/aks-app.yaml](templates/aks-app.yaml)** with your values filled in:
+
+| Object | What it does |
+|---|---|
+| Namespace `journal` | Keeps the app's objects together |
+| ServiceAccount `journal-api` | The pods' identity; its annotation names the managed identity to sign in as |
+| SecretProviderClass `journal-api-kv` | Tells the CSI driver to fetch `database-url` and `openai-api-key` from Key Vault and copy them into a Kubernetes Secret, `journal-api-secrets`, as `DATABASE_URL` and `OPENAI_API_KEY` |
+| Deployment `journal-api` | Two replicas of the phase 5 image, with the same startup, readiness and liveness probes as phase 6a |
+| Service `journal-api` | `type: LoadBalancer`: a public IP on port 80, forwarding to 8000, with the DNS name `journal-dev-d5775.centralus.cloudapp.azure.com` |
+
+Finally, the script checks `/docs` and `GET /entries` from the internet.
+
+**Afterwards, kubectl points at the AKS cluster.** The script prints the command to switch back to minikube: `kubectl config use-context minikube`.
+
+**How this differs from phase 6a:**
+
+- **HTTP, not HTTPS.** Container Apps gave you a trusted certificate automatically. AKS's load balancer forwards plain TCP. For HTTPS you'd add an ingress controller, such as the application routing add-on, plus a certificate, for example from Let's Encrypt through cert-manager. Requirement 1 is only partly met until then.
+- **Secrets are copied into the cluster.** The CSI driver stores the two values in the `journal-api-secrets` Kubernetes Secret, because the app reads them from environment variables. AKS encrypts Secrets at rest. Anyone with cluster admin can read them, but that's only you, signed in through Entra ID.
+- **Logs stay in the cluster.** Container Insights isn't enabled, because it would quickly hit the Log Analytics workspace's 0.15 GB/day cap. Read the logs with `kubectl logs` instead.
+
+To deploy a new image, run `./infra/05-registry.sh`, then this script again. The Deployment rolls out the new image one pod at a time.
+
+### Stop and start the cluster
+
+```bash
+az aks stop  -g rg-journal-dev -n aks-journal-dev   # node VM stops billing; the API goes offline
+az aks start -g rg-journal-dev -n aks-journal-dev   # a few minutes; the pods come back on their own
+```
+
+While stopped, the node's disk, the load balancer and the public IPs still bill, about $31/month. Only `99-teardown.sh` stops all of it. Re-running `./infra/06b-aks.sh` also starts a stopped cluster.
+
+### Verify phase 6b
+
+```bash
+export MSYS_NO_PATHCONV=1   # Git Bash only; see Prerequisites
+kubectl config use-context aks-journal-dev
+URL="http://$(kubectl get service journal-api -n journal -o jsonpath='{.metadata.annotations.service\.beta\.kubernetes\.io/azure-dns-label-name}').centralus.cloudapp.azure.com"
+echo "$URL"
+```
+
+**The cluster and its node**
+
+```bash
+az aks show -g rg-journal-dev -n aks-journal-dev \
+  --query "{state:powerState.code, tier:sku.tier, network:networkProfile.networkPluginMode, localAccounts:disableLocalAccounts, azureRbac:aadProfile.enableAzureRbac, workloadIdentity:securityProfile.workloadIdentity.enabled, kvAddon:addonProfiles.azureKeyvaultSecretsProvider.enabled}"
+kubectl get nodes -o wide
+kubectl get pods -n journal -o wide
+```
+
+**Public access, and PostgreSQL from the pods only**
+
+```bash
+curl -sI "$URL/docs" | head -n 1
+curl -s "$URL/entries" | head -c 300; echo
+az network nsg rule list -g rg-journal-dev --nsg-name nsg-journal-dev-db \
+  --query "sort_by([], &priority)[].{priority:priority, name:name, from:sourceAddressPrefix, port:destinationPortRange}" -o table
+PGHOST=$(az postgres flexible-server list -g rg-journal-dev --query "[0].fullyQualifiedDomainName" -o tsv)
+timeout 5 bash -c "</dev/tcp/$PGHOST/5432" 2>/dev/null && echo "REACHABLE (bad)" || echo "Not reachable from the internet (expected)"
+```
+
+**Credentials**
+
+```bash
+# The federated credential, and the app identity's roles
+az identity federated-credential list -g rg-journal-dev --identity-name id-journal-dev-app --query "[].{name:name, subject:subject}" -o table
+az role assignment list --all --assignee "$(az identity show -g rg-journal-dev -n id-journal-dev-app --query principalId -o tsv)" \
+  --query "[].{role:roleDefinitionName, scope:scope}" -o table
+
+# The manifest names secrets but holds no values; the Secret's keys (not values)
+kubectl get secretproviderclass journal-api-kv -n journal -o jsonpath='{.spec.parameters.objects}'; echo
+kubectl get secret journal-api-secrets -n journal -o jsonpath='{.data}' | grep -o '"[A-Z_]*"'
+
+# No local admin account: this is refused
+az aks get-credentials -g rg-journal-dev -n aks-journal-dev --admin --file - 2>&1 | tail -n 1
+```
+
+**Data survives a restart**
+
+```bash
+curl -s -X POST "$URL/entries" -H 'Content-Type: application/json' \
+  -d '{"work": "Deployed to AKS", "struggle": "Workload identity", "intention": "Verify persistence"}'; echo
+kubectl rollout restart deployment/journal-api -n journal
+kubectl rollout status deployment/journal-api -n journal
+curl -s "$URL/entries" | grep -o '"Deployed to AKS"' && echo "entry survived the restart"
+```
+
+Then open `$URL/docs` and work through each endpoint with **Try it out**, as in phase 6a.
+
+To see the app's logs: `kubectl logs deployment/journal-api -n journal --tail 50`.
+
+**Expected results:**
+- **Cluster settings:** `state` is `Running`, `tier` is `Free`, and `network` is `overlay`. `localAccounts`, `azureRbac`, `workloadIdentity` and `kvAddon` are all `true`.
+- **Node and pods:** there's one node, with an internal IP in `10.20.4.0/24`. The two `journal-api` pods are `Running` with `1/1` ready, and their IPs are in `10.244.0.0/16`.
+- **Public access:** `/docs` returns `HTTP/1.1 200 OK`, and `/entries` returns JSON.
+- **Database NSG:** `Allow-Postgres-From-AKS` (`10.20.4.0/24`) is at priority 105. The connection test from your machine prints "Not reachable from the internet (expected)".
+- **Federated credential:** one row, `aks-journal-journal-api`, with subject `system:serviceaccount:journal:journal-api`.
+- **App identity roles:** `AcrPull` on the registry, and `Key Vault Secrets User` on `.../secrets/database-url` and `.../secrets/openai-api-key`.
+- **Secrets:** the SecretProviderClass lists only secret names. The Secret's keys are `DATABASE_URL` and `OPENAI_API_KEY`.
+- **No local admin:** the `--admin` request fails because local accounts are disabled.
+- **Restart:** the entry is still there after the rollout.
 
 ## Credentials
 
@@ -482,7 +624,7 @@ az containerapp logs show -g rg-journal-dev -n $APP --tail 50 --format text
 ./infra/99-teardown.sh
 ```
 
-This deletes the resource group and everything in it, **including all journal data**. You must type the group name to confirm. Spending stops once the deletion finishes.
+This deletes the resource group and everything in it, **including all journal data**. You must type the group name to confirm. Spending stops once the deletion finishes. If you ran phase 6b, deleting the cluster also deletes `rg-journal-dev-aks-nodes`, and the script prints the kubectl commands to remove the cluster's leftover context.
 
 ### Before tearing down
 
@@ -492,6 +634,7 @@ This deletes the resource group and everything in it, **including all journal da
    URL="https://$(az containerapp show -g rg-journal-dev -n ca-journal-api --query properties.configuration.ingress.fqdn -o tsv)"
    curl -s "$URL/entries" > ~/journal-entries-backup.json
    ```
+   On AKS (phase 6b), use `URL="http://journal-dev-d5775.centralus.cloudapp.azure.com"` instead.
 3. **Have your AI provider key available for later**: the OpenAI key in your OpenAI dashboard, which stays valid unless you revoke it. Key Vault keeps deleted secrets for only 7 days. After that, phase 2 creates a fresh vault and asks for the key again.
 
 ### Redeploy later
@@ -505,7 +648,8 @@ Everything is rebuilt from the repo with the same scripts, in order. Plan about 
 ./infra/03-database.sh
 ./infra/04-admin.sh
 ./infra/05-registry.sh     # needs Docker running
-./infra/06-app.sh
+./infra/06a-container-apps.sh  # Container Apps, or:
+./infra/06b-aks.sh             # AKS
 ```
 
 Run each phase's Verify section before moving on.
@@ -515,7 +659,7 @@ Run each phase's Verify section before moving on.
 
 What's different after a redeploy:
 
-- **The app's URL changes.** The new environment gets a new random part in `*.azurecontainerapps.io`.
+- **The app's URL changes.** The new environment gets a new random part in `*.azurecontainerapps.io`. The AKS name, `journal-dev-d5775.centralus.cloudapp.azure.com`, stays the same, because it's built from the same suffix as the other names.
 - **The database starts empty.** To bring back exported entries:
   ```bash
   URL="https://$(az containerapp show -g rg-journal-dev -n ca-journal-api --query properties.configuration.ingress.fqdn -o tsv)"

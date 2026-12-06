@@ -5,7 +5,7 @@
 #   - an Azure Container Registry (Basic) with the admin user turned off, so
 #     the only ways in are Entra identities with an Azure role
 #   - "AcrPull" for the app's managed identity, on this registry only; the
-#     Container App pulls with it in phase 6, with no registry password
+#     Container App pulls with it in phase 6a, with no registry password
 # Then, with your local Docker:
 #   - builds the image from the repo's Dockerfile for linux/amd64
 #   - smoke-tests it locally against a throwaway PostgreSQL container: the API

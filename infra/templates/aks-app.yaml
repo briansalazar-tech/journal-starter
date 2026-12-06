@@ -1,0 +1,142 @@
+# Phase 6b: the Journal API on AKS.
+#
+# Applied by infra/06b-aks.sh, which replaces each placeholder in double
+# underscores (for example the image) with a value from config.sh or Azure. To see the result without changing anything:
+#   RENDER_ONLY=1 ./infra/06b-aks.sh
+#
+# No secret values pass through this file:
+#   - the pods sign in to Entra ID as the app's managed identity (workload
+#     identity: a federated credential trusts this ServiceAccount's tokens)
+#   - the Key Vault CSI driver reads database-url and openai-api-key with that
+#     identity, and copies them into the journal-api-secrets Kubernetes Secret
+#   - the node pulls the image with the cluster's kubelet identity (AcrPull)
+
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: __NAMESPACE__
+---
+# Workload identity: pods that use this ServiceAccount get a token Entra ID
+# accepts as the managed identity named by the client-id annotation.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: __SERVICE_ACCOUNT__
+  namespace: __NAMESPACE__
+  annotations:
+    azure.workload.identity/client-id: "__CLIENT_ID__"
+---
+# Which Key Vault secrets to fetch, and the Kubernetes Secret to copy them
+# into (secretObjects). The copy exists only while a pod mounts this class.
+apiVersion: secrets-store.csi.x-k8s.io/v1
+kind: SecretProviderClass
+metadata:
+  name: journal-api-kv
+  namespace: __NAMESPACE__
+spec:
+  provider: azure
+  parameters:
+    usePodIdentity: "false"
+    clientID: "__CLIENT_ID__"
+    keyvaultName: "__KEY_VAULT__"
+    tenantId: "__TENANT_ID__"
+    objects: |
+      array:
+        - |
+          objectName: __SECRET_DATABASE_URL__
+          objectType: secret
+        - |
+          objectName: __SECRET_OPENAI_API_KEY__
+          objectType: secret
+  secretObjects:
+    - secretName: journal-api-secrets
+      type: Opaque
+      data:
+        - objectName: __SECRET_DATABASE_URL__
+          key: DATABASE_URL
+        - objectName: __SECRET_OPENAI_API_KEY__
+          key: OPENAI_API_KEY
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: journal-api
+  namespace: __NAMESPACE__
+spec:
+  # Each replica's pool opens up to 10 database connections; keep
+  # replicas x 10 within the B1ms server's limit.
+  replicas: __REPLICAS__
+  selector:
+    matchLabels:
+      app: journal-api
+  template:
+    metadata:
+      labels:
+        app: journal-api
+        azure.workload.identity/use: "true"
+    spec:
+      serviceAccountName: __SERVICE_ACCOUNT__
+      containers:
+        - name: api
+          image: __IMAGE__
+          ports:
+            - containerPort: 8000
+          envFrom:
+            - secretRef:
+                name: journal-api-secrets
+          env:
+            - name: OPENAI_BASE_URL
+              value: "__OPENAI_BASE_URL__"
+            - name: OPENAI_MODEL
+              value: "__OPENAI_MODEL__"
+          # Mounting the volume is what makes the CSI driver fetch the secrets
+          # and create journal-api-secrets; the files themselves go unused.
+          volumeMounts:
+            - name: secrets-store
+              mountPath: /mnt/secrets-store
+              readOnly: true
+          # The API answers /docs only after its startup (which opens the
+          # database pool) has finished, so these also prove the database
+          # connection before traffic is sent. Same probes as phase 6a.
+          startupProbe:
+            httpGet: { path: /docs, port: 8000 }
+            periodSeconds: 3
+            failureThreshold: 20
+          readinessProbe:
+            httpGet: { path: /docs, port: 8000 }
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket: { port: 8000 }
+            periodSeconds: 15
+          resources:
+            requests: { cpu: 100m, memory: 256Mi }
+            limits: { cpu: 500m, memory: 512Mi }
+          # The image already runs as the non-root "app" user.
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: { drop: [ALL] }
+            seccompProfile: { type: RuntimeDefault }
+      volumes:
+        - name: secrets-store
+          csi:
+            driver: secrets-store.csi.k8s.io
+            readOnly: true
+            volumeAttributes:
+              secretProviderClass: journal-api-kv
+---
+# A public IP on the cluster's Azure load balancer, port 80 -> 8000, with the
+# DNS name __DNS_LABEL__.<region>.cloudapp.azure.com.
+apiVersion: v1
+kind: Service
+metadata:
+  name: journal-api
+  namespace: __NAMESPACE__
+  annotations:
+    service.beta.kubernetes.io/azure-dns-label-name: "__DNS_LABEL__"
+spec:
+  type: LoadBalancer
+  selector:
+    app: journal-api
+  ports:
+    - port: 80
+      targetPort: 8000

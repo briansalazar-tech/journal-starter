@@ -115,7 +115,8 @@ BUDGET_EMAIL="${BUDGET_EMAIL:-$(az_tsv account show --query user.name)}"
 #   ├─ 10.20.0.0/24   snet-app    Container Apps environment (delegated)
 #   ├─ 10.20.1.0/28   snet-db     PostgreSQL Flexible Server (delegated)
 #   ├─ 10.20.2.0/29   snet-admin  jumpbox VM for database administration
-#   └─ 10.20.3.0/26   (reserved)  AzureBastionSubnet, only if Bastion Basic is needed
+#   ├─ 10.20.3.0/26   (reserved)  AzureBastionSubnet, only if Bastion Basic is needed
+#   └─ 10.20.4.0/24   snet-aks    AKS nodes (phase 6b; created by 06b-aks.sh, not here)
 
 LOG_WORKSPACE="log-${PROJECT}-${ENV_NAME}"
 LOG_RETENTION_DAYS=30       # included in the per-GB price
@@ -198,7 +199,7 @@ IMAGE_REPO="journal-api"
 IMAGE_PLATFORM="linux/amd64"                # what Container Apps runs
 
 # ---------------------------------------------------------------------------
-# Phase 6: Container Apps
+# Phase 6a: Container Apps (option A for the app tier)
 # ---------------------------------------------------------------------------
 
 # AI provider the API calls for /entries/{id}/analyze. Not secret; the key is
@@ -211,3 +212,29 @@ ACA_MIN_REPLICAS=1                          # requirement #4: always running
 ACA_MAX_REPLICAS=3                          # x 10 pooled connections each, within B1ms limits
 ACA_ENV="cae-${PROJECT}-${ENV_NAME}"
 ACA_APP="ca-${PROJECT}-api"
+
+# ---------------------------------------------------------------------------
+# Phase 6b: Azure Kubernetes Service (option B for the app tier)
+# ---------------------------------------------------------------------------
+# Uses OPENAI_BASE_URL and OPENAI_MODEL from the phase 6a section above.
+
+SNET_AKS="snet-aks"
+SNET_AKS_CIDR="10.20.4.0/24"                # node IPs only; pods get overlay IPs (below)
+NSG_AKS="nsg-${PROJECT}-${ENV_NAME}-aks"
+AKS_CLUSTER="aks-${PROJECT}-${ENV_NAME}"
+# Azure creates the node VM, disk, load balancer and public IPs in this group
+# and deletes it along with the cluster.
+AKS_NODE_RG="${RG}-aks-nodes"
+AKS_NODE_SIZE="${AKS_NODE_SIZE:-Standard_B2s}"  # 2 vCPU, 4 GiB: the smallest AKS system node, ~$36/month
+AKS_NODE_COUNT="${AKS_NODE_COUNT:-1}"
+AKS_NODE_DISK_GB=32                         # Premium P4, ~$5.30/month (the default 128 GB is ~$19)
+# Azure CNI Overlay: pods get IPs from this private range, not from the VNet,
+# and reach the VNet (PostgreSQL) through their node's IP in snet-aks. Must not
+# overlap the VNet. The service range is AKS's default, 10.0.0.0/16.
+AKS_POD_CIDR="10.244.0.0/16"
+K8S_NAMESPACE="journal"
+K8S_SERVICE_ACCOUNT="journal-api"           # the pods sign in to Entra as APP_IDENTITY through this
+K8S_REPLICAS=2                              # x 10 pooled connections each, within B1ms limits
+AKS_FEDERATED_CREDENTIAL="aks-${K8S_NAMESPACE}-${K8S_SERVICE_ACCOUNT}"
+# Public DNS name of the API: <label>.<region>.cloudapp.azure.com
+AKS_DNS_LABEL="${PROJECT}-${ENV_NAME}-${SUFFIX}"
