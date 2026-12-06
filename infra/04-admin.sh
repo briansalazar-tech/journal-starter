@@ -13,7 +13,7 @@
 # Entra sign-in + Azure RBAC, audited in the activity log, no inbound port):
 #   - applies database_setup.sql
 #   - creates the least-privilege journal_app role and checks its permissions
-# Finally, stores database-url in Key Vault for the Container App (phase 6).
+# Finally, stores database-url in Key Vault for the app tier (phase 6a or 6b).
 #
 # Requirement #3: no management port is reachable from the internet; every
 #                 admin path requires an Entra sign-in; no password is typed,
@@ -201,7 +201,7 @@ log "Setting up the database from the jumpbox (2-5 minutes)"
     SECRET_ADMIN "$SECRET_PG_ADMIN_PASSWORD" \
     SECRET_APP "$SECRET_PG_APP_PASSWORD" \
     PG_CLIENT_VERSION "$PG_CLIENT_VERSION" \
-    SCHEMA_SQL_B64 "$(base64 -w0 "$SCHEMA_SQL")"
+    SCHEMA_SQL_B64 "$(base64 <"$SCHEMA_SQL" | tr -d '\n')"
   cat "$REMOTE_SCRIPT"
   echo "JOURNAL_SETUP_EOF"
   echo "bash /root/journal-setup.sh"
@@ -212,7 +212,9 @@ az_tsv vm run-command invoke --resource-group "$RG" --name "$JUMPBOX_VM" \
   --query "value[0].message" >"$WORK_TMP/remote-output.txt"
 # run-command always appends a "[stderr]" heading; drop it when nothing follows.
 if [[ -z $(sed -n '/^\[stderr\]$/,$p' "$WORK_TMP/remote-output.txt" | sed '1d' | tr -d '[:space:]') ]]; then
-  sed -i '/^\[stderr\]$/,$d' "$WORK_TMP/remote-output.txt"
+  # (Not sed -i: GNU and macOS sed disagree on its syntax.)
+  sed '/^\[stderr\]$/,$d' "$WORK_TMP/remote-output.txt" >"$WORK_TMP/remote-output.trimmed"
+  mv "$WORK_TMP/remote-output.trimmed" "$WORK_TMP/remote-output.txt"
 fi
 sed 's/^/  /' "$WORK_TMP/remote-output.txt"
 if ! grep -q JUMPBOX-SETUP-OK "$WORK_TMP/remote-output.txt"; then
