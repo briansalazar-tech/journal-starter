@@ -16,6 +16,7 @@ dependencies = [
     "opentelemetry-sdk>=1.46.1",
     "opentelemetry-instrumentation-fastapi>=0.67b1",
     "opentelemetry-instrumentation-logging>=0.67b1",
+    "opentelemetry-exporter-otlp-proto-grpc>=1.46.1",
 ]
 
 [dependency-groups]
