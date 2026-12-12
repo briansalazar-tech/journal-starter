@@ -3,10 +3,18 @@ from collections.abc import Mapping
 from datetime import UTC, datetime
 from uuid import uuid4
 
+from opentelemetry import metrics
+
 from api.models.entry import Entry, EntryCreate
 from api.repositories.interface_repository import DatabaseInterface
 
 logger = logging.getLogger(__name__)
+meter = metrics.get_meter(__name__)
+entries_created_counter = meter.create_counter(
+    name="journal.entries.created",
+    unit="1",
+    description="Number of journel entries created",
+)
 
 
 class EntryService:
@@ -26,6 +34,7 @@ class EntryService:
         )
         logger.debug("Creating entry %s", entry.id)
         stored = await self.db.create_entry(entry)
+        entries_created_counter.add(1)
         logger.info("Entry %s created", stored.id)
         return stored
 

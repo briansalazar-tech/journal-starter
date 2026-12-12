@@ -17,6 +17,15 @@ def configure_logging(level: int = logging.INFO) -> None:
     logging exercise runs entry operations at INFO and DEBUG to compare output.
     Never log journal text, settings objects, or credentials.
     """
-    logging.basicConfig(level=level, force=False, format="%(levelname)s | %(name)s | %(message)s")
-    # logging.getLogger().setLevel(level= int(logging.INFO))
+    log_format = "%(otelTraceID)s | %(otelSpanID)s | %(levelname)s | %(name)s | %(message)s"
+    formatter = logging.Formatter(
+        log_format,
+        defaults={
+            "otelTraceID": "0",
+            "otelSpanID": "0",
+        },
+    )
+    console = logging.StreamHandler()
+    console.setFormatter(formatter)
+    logging.basicConfig(level=level, force=False, handlers=[console])
     logging.getLogger().setLevel(level=level)

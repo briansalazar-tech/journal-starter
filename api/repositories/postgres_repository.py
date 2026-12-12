@@ -5,9 +5,12 @@ from types import TracebackType
 from typing import Self
 
 import asyncpg
+from opentelemetry import trace
 
 from api.models.entry import Entry
 from api.repositories.interface_repository import DatabaseInterface
+
+tracer = trace.get_tracer(__name__)
 
 
 class PostgresDB(DatabaseInterface):
@@ -56,9 +59,10 @@ class PostgresDB(DatabaseInterface):
                 {"work": entry.work, "struggle": entry.struggle, "intention": entry.intention}
             )
 
-            row = await conn.fetchrow(
-                query, entry.id, data_json, entry.created_at, entry.updated_at
-            )
+            with tracer.start_as_current_span("db.create_entry"):
+                row = await conn.fetchrow(
+                    query, entry.id, data_json, entry.created_at, entry.updated_at
+                )
 
             if row is None:
                 raise RuntimeError("Entry insert did not return the stored row")
