@@ -8,6 +8,7 @@ from api.config import get_settings
 from api.logging_config import configure_logging
 from api.repositories.postgres_repository import PostgresDB
 from api.routers.journal_router import router as journal_router
+from api.routers.version_router import router as version_router
 from api.telemetry import configure_telemetry, start_telemetry
 
 logger = logging.getLogger(__name__)
@@ -37,3 +38,4 @@ app = FastAPI(
 )
 configure_telemetry(app=app)
 app.include_router(journal_router)
+app.include_router(version_router)
