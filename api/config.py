@@ -34,6 +34,12 @@ class Settings(BaseSettings):
         description="Provider model ID or deployment name passed to responses.create().",
     )
 
+    applicationinsights_connection_string: SecretStr | None = Field(
+        default=None,
+        repr=False,
+        description="Connection string for Application Insights.",
+    )
+
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",
@@ -67,6 +73,13 @@ class Settings(BaseSettings):
         value = value.strip()
         if not value:
             raise ValueError("Model name must not be blank")
+        return value
+
+    @field_validator("applicationinsights_connection_string")
+    @classmethod
+    def blank_connection_string_disables_azure(cls, value: SecretStr | None) -> SecretStr | None:
+        if value is None or not value.get_secret_value().strip():
+            return None
         return value
 
 

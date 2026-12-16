@@ -12,11 +12,12 @@ dependencies = [
     "pydantic-settings",
     "openai>=2.53.0",
     "httpx>=0.28.1",
-    "opentelemetry-api>=1.46.1",
-    "opentelemetry-sdk>=1.46.1",
-    "opentelemetry-instrumentation-fastapi>=0.67b1",
-    "opentelemetry-instrumentation-logging>=0.67b1",
-    "opentelemetry-exporter-otlp-proto-grpc>=1.46.1",
+    "opentelemetry-api~=1.45.1",
+    "opentelemetry-sdk~=1.45.1",
+    "opentelemetry-instrumentation-fastapi>=0.66b1,<0.67b0",
+    "opentelemetry-instrumentation-logging>=0.66b1,<0.67b0",
+    "opentelemetry-exporter-otlp-proto-grpc~=1.45.1",
+    "microsoft-opentelemetry>=1.6.0",
 ]
 
 [dependency-groups]
