@@ -2,7 +2,7 @@
 # Phase 6a: the app tier on Azure Container Apps (option A; option B is
 # phase 6b, AKS).
 #
-# Creates, from infra/templates/containerapp.bicep:
+# Creates, from infra/legacy/templates/containerapp.bicep:
 #   - a Container Apps environment (workload profiles, Consumption) in snet-app,
 #     sending app and system logs to the phase 1 Log Analytics workspace
 #   - the Journal API container app: public HTTPS ingress, the image from
@@ -40,19 +40,19 @@ WHAT_IF="${WHAT_IF:-0}"
 # Prerequisites from phases 1-5
 SNET_APP_ID="$(az_tsv network vnet subnet show --resource-group "$RG" --vnet-name "$VNET" \
   --name "$SNET_APP" --query id 2>/dev/null)" \
-  || { echo "Subnet ${SNET_APP} not found. Run ./infra/01-foundation.sh first." >&2; exit 1; }
+  || { echo "Subnet ${SNET_APP} not found. Run ./infra/legacy/01-foundation.sh first." >&2; exit 1; }
 az monitor log-analytics workspace show --resource-group "$RG" --workspace-name "$LOG_WORKSPACE" -o none 2>/dev/null \
-  || { echo "Log Analytics workspace ${LOG_WORKSPACE} not found. Run ./infra/01-foundation.sh first." >&2; exit 1; }
+  || { echo "Log Analytics workspace ${LOG_WORKSPACE} not found. Run ./infra/legacy/01-foundation.sh first." >&2; exit 1; }
 IDENTITY_ID="$(az_tsv identity show --resource-group "$RG" --name "$APP_IDENTITY" --query id 2>/dev/null)" \
-  || { echo "Identity ${APP_IDENTITY} not found. Run ./infra/02-secrets.sh first." >&2; exit 1; }
+  || { echo "Identity ${APP_IDENTITY} not found. Run ./infra/legacy/02-secrets.sh first." >&2; exit 1; }
 APP_PRINCIPAL_ID="$(az_tsv identity show --resource-group "$RG" --name "$APP_IDENTITY" --query principalId)"
 KV_ID="$(az_tsv keyvault show --name "$KEY_VAULT" --query id)"
 KV_URI="$(az_tsv keyvault show --name "$KEY_VAULT" --query properties.vaultUri)"
 for name in "$SECRET_DATABASE_URL" "$SECRET_OPENAI_API_KEY"; do
   if ! secret_exists "$name"; then
     case $name in
-      "$SECRET_DATABASE_URL")   echo "Secret ${name} not found. Run ./infra/04-admin.sh first." >&2 ;;
-      "$SECRET_OPENAI_API_KEY") echo "Secret ${name} not found. Run ./infra/02-secrets.sh and paste your AI provider key." >&2 ;;
+      "$SECRET_DATABASE_URL")   echo "Secret ${name} not found. Run ./infra/legacy/04-admin.sh first." >&2 ;;
+      "$SECRET_OPENAI_API_KEY") echo "Secret ${name} not found. Run ./infra/legacy/02-secrets.sh and paste your AI provider key." >&2 ;;
     esac
     exit 1
   fi
@@ -60,11 +60,11 @@ done
 [[ $(az_tsv postgres flexible-server show --resource-group "$RG" --name "$PG_SERVER" --query state 2>/dev/null) == Ready ]] \
   || { echo "PostgreSQL server ${PG_SERVER} isn't Ready. Check phase 3." >&2; exit 1; }
 LOGIN_SERVER="$(az_tsv acr show --name "$ACR" --query loginServer 2>/dev/null)" \
-  || { echo "Registry ${ACR} not found. Run ./infra/05-registry.sh first." >&2; exit 1; }
+  || { echo "Registry ${ACR} not found. Run ./infra/legacy/05-registry.sh first." >&2; exit 1; }
 IMAGE_TAG="${IMAGE_TAG:-$(az_tsv acr repository show-tags --name "$ACR" --repository "$IMAGE_REPO" \
   --orderby time_desc --top 1 2>/dev/null || true)}"
 if [[ -z $IMAGE_TAG ]] || ! az acr repository show --name "$ACR" --image "${IMAGE_REPO}:${IMAGE_TAG}" -o none 2>/dev/null; then
-  echo "Image ${IMAGE_REPO}:${IMAGE_TAG:-<none>} not found in ${ACR}. Run ./infra/05-registry.sh first." >&2
+  echo "Image ${IMAGE_REPO}:${IMAGE_TAG:-<none>} not found in ${ACR}. Run ./infra/legacy/05-registry.sh first." >&2
   exit 1
 fi
 IMAGE="${LOGIN_SERVER}/${IMAGE_REPO}:${IMAGE_TAG}"
@@ -216,4 +216,4 @@ log "Done"
 echo "API:  https://${FQDN}"
 echo "Docs: https://${FQDN}/docs"
 echo
-echo "Next: infra/README.md, 'Verify phase 6a'."
+echo "Next: infra/legacy/README.md, 'Verify phase 6a'."

@@ -13,13 +13,13 @@
 #   - a federated credential that lets the journal-api ServiceAccount sign in
 #     as the app identity, and that identity's read access to exactly two
 #     secrets (database-url, openai-api-key), as in phase 6a
-# Then applies infra/templates/aks-app.yaml: a namespace, the ServiceAccount, a
+# Then applies infra/legacy/templates/aks-app.yaml: a namespace, the ServiceAccount, a
 # SecretProviderClass, the API Deployment, and a LoadBalancer Service with a
 # public DNS name, and checks the API from the internet.
 #
 # Requirement #1: public, but plain HTTP on <label>.<region>.cloudapp.azure.com.
 #                 HTTPS needs an ingress controller and a certificate, which this
-#                 phase doesn't add (see infra/README.md, phase 6b).
+#                 phase doesn't add (see infra/legacy/README.md, phase 6b).
 # Requirement #2: the node runs in snet-aks; pods reach the VNet through the
 #                 node's IP, which the database NSG admits on 5432.
 # Requirement #3: no secret value passes through this script or the manifest;
@@ -53,10 +53,10 @@ for tool in kubectl kubelogin; do
   exit 1
 done
 az network vnet show --resource-group "$RG" --name "$VNET" -o none 2>/dev/null \
-  || { echo "VNet ${VNET} not found. Run ./infra/01-foundation.sh first." >&2; exit 1; }
+  || { echo "VNet ${VNET} not found. Run ./infra/legacy/01-foundation.sh first." >&2; exit 1; }
 VNET_ID="$(az_tsv network vnet show --resource-group "$RG" --name "$VNET" --query id)"
 CLIENT_ID="$(az_tsv identity show --resource-group "$RG" --name "$APP_IDENTITY" --query clientId 2>/dev/null)" \
-  || { echo "Identity ${APP_IDENTITY} not found. Run ./infra/02-secrets.sh first." >&2; exit 1; }
+  || { echo "Identity ${APP_IDENTITY} not found. Run ./infra/legacy/02-secrets.sh first." >&2; exit 1; }
 APP_PRINCIPAL_ID="$(az_tsv identity show --resource-group "$RG" --name "$APP_IDENTITY" --query principalId)"
 TENANT_ID="$(az_tsv account show --query tenantId)"
 KV_ID="$(az_tsv keyvault show --name "$KEY_VAULT" --query id)"
@@ -64,22 +64,22 @@ if [[ $RENDER_ONLY != 1 ]]; then
   for name in "$SECRET_DATABASE_URL" "$SECRET_OPENAI_API_KEY"; do
     if ! secret_exists "$name"; then
       case $name in
-        "$SECRET_DATABASE_URL")   echo "Secret ${name} not found. Run ./infra/04-admin.sh first." >&2 ;;
-        "$SECRET_OPENAI_API_KEY") echo "Secret ${name} not found. Run ./infra/02-secrets.sh and paste your AI provider key." >&2 ;;
+        "$SECRET_DATABASE_URL")   echo "Secret ${name} not found. Run ./infra/legacy/04-admin.sh first." >&2 ;;
+        "$SECRET_OPENAI_API_KEY") echo "Secret ${name} not found. Run ./infra/legacy/02-secrets.sh and paste your AI provider key." >&2 ;;
       esac
       exit 1
     fi
   done
   [[ $(az_tsv postgres flexible-server show --resource-group "$RG" --name "$PG_SERVER" --query state 2>/dev/null) == Ready ]] \
-    || { echo "PostgreSQL server ${PG_SERVER} isn't Ready. Run ./infra/03-database.sh and ./infra/04-admin.sh first." >&2; exit 1; }
+    || { echo "PostgreSQL server ${PG_SERVER} isn't Ready. Run ./infra/legacy/03-database.sh and ./infra/legacy/04-admin.sh first." >&2; exit 1; }
 fi
 ACR_ID="$(az_tsv acr show --name "$ACR" --query id 2>/dev/null)" \
-  || { echo "Registry ${ACR} not found. Run ./infra/05-registry.sh first." >&2; exit 1; }
+  || { echo "Registry ${ACR} not found. Run ./infra/legacy/05-registry.sh first." >&2; exit 1; }
 LOGIN_SERVER="$(az_tsv acr show --name "$ACR" --query loginServer)"
 IMAGE_TAG="${IMAGE_TAG:-$(az_tsv acr repository show-tags --name "$ACR" --repository "$IMAGE_REPO" \
   --orderby time_desc --top 1 2>/dev/null || true)}"
 if [[ -z $IMAGE_TAG ]] || ! az acr repository show --name "$ACR" --image "${IMAGE_REPO}:${IMAGE_TAG}" -o none 2>/dev/null; then
-  echo "Image ${IMAGE_REPO}:${IMAGE_TAG:-<none>} not found in ${ACR}. Run ./infra/05-registry.sh first." >&2
+  echo "Image ${IMAGE_REPO}:${IMAGE_TAG:-<none>} not found in ${ACR}. Run ./infra/legacy/05-registry.sh first." >&2
   exit 1
 fi
 IMAGE="${LOGIN_SERVER}/${IMAGE_REPO}:${IMAGE_TAG}"
@@ -324,4 +324,4 @@ echo "kubectl now points at ${AKS_CLUSTER}."
   echo "Switch back with: kubectl config use-context ${PREVIOUS_CONTEXT}"
 echo "Stop the cluster when you're not using it: az aks stop -g ${RG} -n ${AKS_CLUSTER}"
 echo
-echo "Next: infra/README.md, 'Verify phase 6b'."
+echo "Next: infra/legacy/README.md, 'Verify phase 6b'."

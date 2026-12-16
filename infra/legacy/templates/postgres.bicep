@@ -1,6 +1,6 @@
 // Phase 3: Azure Database for PostgreSQL Flexible Server, private access only.
 //
-// Deployed by infra/03-database.sh, which passes the admin password as a Key
+// Deployed by infra/legacy/03-database.sh, which passes the admin password as a Key
 // Vault reference so its value never passes through the shell. @secure() keeps
 // it out of deployment history and logs.
 //

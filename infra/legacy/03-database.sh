@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Phase 3: database tier.
 #
-# Creates, from infra/templates/postgres.bicep:
+# Creates, from infra/legacy/templates/postgres.bicep:
 #   - an Azure Database for PostgreSQL Flexible Server with private access
 #     (VNet integration) in snet-db: no public endpoint, and only a private IP
 #     registered in the phase 1 private DNS zone
@@ -29,17 +29,17 @@ TEMPLATE="$(dirname "$0")/templates/postgres.bicep"
 # Prerequisites from phases 1 and 2
 if ! SNET_DB_ID="$(az_tsv network vnet subnet show --resource-group "$RG" --vnet-name "$VNET" \
      --name "$SNET_DB" --query id 2>/dev/null)"; then
-  echo "Subnet ${SNET_DB} not found. Run ./infra/01-foundation.sh first." >&2
+  echo "Subnet ${SNET_DB} not found. Run ./infra/legacy/01-foundation.sh first." >&2
   exit 1
 fi
 PG_DNS_ZONE_ID="$(az_tsv network private-dns zone show --resource-group "$RG" --name "$PG_DNS_ZONE" --query id)"
 if ! KV_ID="$(az_tsv keyvault show --name "$KEY_VAULT" --query id 2>/dev/null)"; then
-  echo "Key Vault ${KEY_VAULT} not found. Run ./infra/02-secrets.sh first." >&2
+  echo "Key Vault ${KEY_VAULT} not found. Run ./infra/legacy/02-secrets.sh first." >&2
   exit 1
 fi
 if [[ $(az_tsv keyvault secret list --vault-name "$KEY_VAULT" \
       --query "[?name=='${SECRET_PG_ADMIN_PASSWORD}'] | length(@)") -eq 0 ]]; then
-  echo "Secret ${SECRET_PG_ADMIN_PASSWORD} not found. Run ./infra/02-secrets.sh first." >&2
+  echo "Secret ${SECRET_PG_ADMIN_PASSWORD} not found. Run ./infra/legacy/02-secrets.sh first." >&2
   exit 1
 fi
 
@@ -201,7 +201,7 @@ No server was created, so nothing is billing. Options, cheapest first:
      free on every support plan.
   2. Move to a less busy region (e.g. centralus, westus3, northcentralus). The
      VNet must be in the same region, so this means rebuilding phases 1-2
-     there; see infra/README.md, "If PostgreSQL isn't available in your region".
+     there; see infra/legacy/README.md, "If PostgreSQL isn't available in your region".
 EOF
   exit 1
 fi
@@ -212,4 +212,4 @@ az postgres flexible-server show --resource-group "$RG" --name "$PG_SERVER" \
   --query "{state:state, version:version, sku:sku.name, publicNetworkAccess:network.publicNetworkAccess, fqdn:fullyQualifiedDomainName, backupDays:backup.backupRetentionDays, entraAuth:authConfig.activeDirectoryAuth}" \
   -o json
 echo
-echo "Next: infra/README.md, 'Verify phase 3'."
+echo "Next: infra/legacy/README.md, 'Verify phase 3'."

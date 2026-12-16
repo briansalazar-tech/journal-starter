@@ -1,4 +1,6 @@
-# Azure infrastructure
+# Azure infrastructure (legacy CLI and Bicep)
+
+> **Archived.** Terraform replaces these scripts. They are kept for reference and still run from this folder, but don't mix them with Terraform: two tools managing the same resources will fight over them.
 
 Phased Azure CLI scripts that deploy the Journal API as two tiers:
 
@@ -34,7 +36,7 @@ Internet ──HTTP:80──► AKS load balancer ──► AKS node (snet-aks 1
 
 - Azure CLI 2.60 or later, signed in with `az login`, on the subscription you intend to use (check with `az account show`).
 - A bash shell: Git Bash on Windows, WSL, the devcontainer, or Azure Cloud Shell.
-- Run the scripts from the repository root, for example `./infra/00-budget.sh`.
+- Run the scripts from the repository root, for example `./infra/legacy/00-budget.sh`.
 - **Git Bash only:** before running any of the Verify commands below, run `export MSYS_NO_PATHCONV=1` in that terminal. Otherwise Git Bash rewrites arguments that start with `/`, such as `--scope /subscriptions/...`, into Windows paths, and az fails with `MissingSubscription`. The scripts already set this themselves. Other shells don't need it.
 
 Every script prints the subscription, region and action, then asks before it changes anything. To change a setting, export it before running a script (for example `LOCATION=centralus`). [config.sh](config.sh) lists every setting with its default.
@@ -58,7 +60,7 @@ Costs are pay-as-you-go prices for Central US, taken from the Azure Retail Price
 ## Phase 0: before provisioning
 
 ```bash
-./infra/00-budget.sh
+./infra/legacy/00-budget.sh
 ```
 
 This budget covers only this project's resource group. Your existing subscription-wide `Labbing-budget` ($50/month, alerts at 75%, 85% and 90%) still covers everything else, including any AI resources. With everything deployed, this project costs about $51–61/month. That's more than this $40 budget and `Labbing-budget` on its own, so tear down when you're not using it (see Tear down).
@@ -66,7 +68,7 @@ This budget covers only this project's resource group. Your existing subscriptio
 ## Phase 1: network foundation
 
 ```bash
-./infra/01-foundation.sh
+./infra/legacy/01-foundation.sh
 ```
 
 ### Verify phase 1
@@ -101,10 +103,10 @@ az network nsg rule list -g rg-journal-dev --nsg-name nsg-journal-dev-db \
 ## Phase 2: identity and secrets
 
 ```bash
-./infra/02-secrets.sh
+./infra/legacy/02-secrets.sh
 ```
 
-The script asks for your AI provider's API key at a hidden prompt: an OpenAI key (`sk-...`), or an Azure AI Foundry key from your resource's **Keys and Endpoint** page. The endpoint and model go in `OPENAI_BASE_URL` and `OPENAI_MODEL` in [config.sh](config.sh). Press Enter to skip; re-run the script to add the key later, or use `ROTATE_OPENAI_KEY=1 ./infra/02-secrets.sh` to replace it.
+The script asks for your AI provider's API key at a hidden prompt: an OpenAI key (`sk-...`), or an Azure AI Foundry key from your resource's **Keys and Endpoint** page. The endpoint and model go in `OPENAI_BASE_URL` and `OPENAI_MODEL` in [config.sh](config.sh). Press Enter to skip; re-run the script to add the key later, or use `ROTATE_OPENAI_KEY=1 ./infra/legacy/02-secrets.sh` to replace it.
 
 ### Verify phase 2
 
@@ -140,7 +142,7 @@ az keyvault secret show --vault-name "$KV" -n pg-admin-password --query "length(
 ## Phase 3: database tier
 
 ```bash
-./infra/03-database.sh
+./infra/legacy/03-database.sh
 ```
 
 **Billing starts in this phase: about $17.70/month until you tear it down.** The deployment takes 5–15 minutes. To watch it, open the portal and go to **rg-journal-dev → Deployments**.
@@ -188,7 +190,7 @@ timeout 5 bash -c "</dev/tcp/$FQDN/5432" 2>/dev/null && echo "REACHABLE from the
 - The Entra admin is your `...#EXT#@...onmicrosoft.com` name.
 - `nslookup` returns only an alias ending in `.private.postgres.database.azure.com`, with no public IP address, and the connection test prints "Not reachable from the internet (expected)".
 
-If the deployment fails only on the Entra admin step, re-run it with `PG_ENTRA_ADMIN=0 ./infra/03-database.sh`. Phase 4 doesn't depend on it: it signs in with the password admin, read from Key Vault.
+If the deployment fails only on the Entra admin step, re-run it with `PG_ENTRA_ADMIN=0 ./infra/legacy/03-database.sh`. Phase 4 doesn't depend on it: it signs in with the password admin, read from Key Vault.
 
 ### If PostgreSQL isn't available in your region
 
@@ -213,17 +215,17 @@ After a failed attempt, Azure deletes the partly created server; the portal show
    Then rebuild:
 
    ```bash
-   ./infra/99-teardown.sh                    # deletes rg-journal-dev
+   ./infra/legacy/99-teardown.sh                    # deletes rg-journal-dev
    az group wait --deleted --resource-group rg-journal-dev
-   # Change the LOCATION="${LOCATION:-...}" default in infra/config.sh to the new region,
+   # Change the LOCATION="${LOCATION:-...}" default in infra/legacy/config.sh to the new region,
    # so every later run uses it.
-   ./infra/00-budget.sh
-   ./infra/01-foundation.sh
-   ./infra/02-secrets.sh                     # recovers the soft-deleted vault with its secrets
-   ./infra/03-database.sh
+   ./infra/legacy/00-budget.sh
+   ./infra/legacy/01-foundation.sh
+   ./infra/legacy/02-secrets.sh                     # recovers the soft-deleted vault with its secrets
+   ./infra/legacy/03-database.sh
    ```
 
-   Azure can keep deleting the old resources in the background for several minutes after `az group wait` returns. The old and new resources share the same IDs, so this cleanup can remove new ones; once it removed the new DNS zone link. After rebuilding, run "Verify phase 1" again, and re-run `./infra/01-foundation.sh` if anything is missing. It only creates what's missing.
+   Azure can keep deleting the old resources in the background for several minutes after `az group wait` returns. The old and new resources share the same IDs, so this cleanup can remove new ones; once it removed the new DNS zone link. After rebuilding, run "Verify phase 1" again, and re-run `./infra/legacy/01-foundation.sh` if anything is missing. It only creates what's missing.
 
    Run phase 2 within 7 days of the teardown. After that, Azure purges the soft-deleted vault and its secrets.
 
@@ -232,7 +234,7 @@ After a failed attempt, Azure deletes the partly created server; the portal show
 ## Phase 4: administration and database setup
 
 ```bash
-./infra/04-admin.sh
+./infra/legacy/04-admin.sh
 ```
 
 This takes about 10 minutes. It creates:
@@ -327,8 +329,8 @@ If the connection times out, look at the NIC's **Effective security rules**. Bas
 Needs Docker running locally (Docker Desktop on Windows).
 
 ```bash
-BUILD_ONLY=1 ./infra/05-registry.sh   # optional: build and smoke-test locally; changes nothing in Azure
-./infra/05-registry.sh
+BUILD_ONLY=1 ./infra/legacy/05-registry.sh   # optional: build and smoke-test locally; changes nothing in Azure
+./infra/legacy/05-registry.sh
 ```
 
 The script creates:
@@ -382,8 +384,8 @@ docker image inspect "$ACR.azurecr.io/journal-api:$TAG" \
 ## Phase 6a: the app tier on Container Apps
 
 ```bash
-WHAT_IF=1 ./infra/06a-container-apps.sh   # optional: preview; changes nothing
-./infra/06a-container-apps.sh
+WHAT_IF=1 ./infra/legacy/06a-container-apps.sh   # optional: preview; changes nothing
+./infra/legacy/06a-container-apps.sh
 ```
 
 This takes 5–10 minutes the first time, mostly creating the environment. It creates:
@@ -464,7 +466,7 @@ Close your terminal, sign out of Azure (`az logout`), and open `$URL/docs` in a 
 
 Open `$URL/docs` and work through each endpoint with **Try it out**: create, list, get by ID, update, delete, and `POST /entries/{entry_id}/analyze`. Each should behave as it does locally. The analyze call reaches your AI provider for real, so it uses a small amount of your API credit.
 
-To ship code changes, run `./infra/05-registry.sh` followed by `./infra/06a-container-apps.sh`.
+To ship code changes, run `./infra/legacy/05-registry.sh` followed by `./infra/legacy/06a-container-apps.sh`.
 
 To see the app's logs:
 
@@ -486,8 +488,8 @@ Option B for phase 6: the same image on Kubernetes instead of Container Apps. It
 Install `kubectl` and `kubelogin` first. `az aks install-cli` installs both; on macOS you can use `brew install kubectl Azure/kubelogin/kubelogin` instead.
 
 ```bash
-RENDER_ONLY=1 ./infra/06b-aks.sh   # optional: print the Kubernetes manifest it would apply; changes nothing
-./infra/06b-aks.sh
+RENDER_ONLY=1 ./infra/legacy/06b-aks.sh   # optional: print the Kubernetes manifest it would apply; changes nothing
+./infra/legacy/06b-aks.sh
 ```
 
 **Cost: about $67/month while the cluster exists**, on top of phases 3 and 5. That's more than the $40 project budget on its own. The node VM, its disk, the load balancer and the public IPs live in `rg-journal-dev-aks-nodes`, which Azure creates and manages for the cluster. That group is outside the budget's scope, so the budget alerts don't see this spending. Stop the cluster when you aren't using it (see below), and tear down when you're done.
@@ -528,7 +530,7 @@ Finally, the script checks `/docs` and `GET /entries` from the internet.
 - **Secrets are copied into the cluster.** The CSI driver stores the two values in the `journal-api-secrets` Kubernetes Secret, because the app reads them from environment variables. AKS encrypts Secrets at rest. Anyone with cluster admin can read them, but that's only you, signed in through Entra ID.
 - **Logs stay in the cluster.** Container Insights isn't enabled, because it would quickly hit the Log Analytics workspace's 0.15 GB/day cap. Read the logs with `kubectl logs` instead.
 
-To deploy a new image, run `./infra/05-registry.sh`, then this script again. The Deployment rolls out the new image one pod at a time.
+To deploy a new image, run `./infra/legacy/05-registry.sh`, then this script again. The Deployment rolls out the new image one pod at a time.
 
 ### Stop and start the cluster
 
@@ -537,7 +539,7 @@ az aks stop  -g rg-journal-dev -n aks-journal-dev   # node VM stops billing; the
 az aks start -g rg-journal-dev -n aks-journal-dev   # a few minutes; the pods come back on their own
 ```
 
-While stopped, the node's disk, the load balancer and the public IPs still bill, about $31/month. Only `99-teardown.sh` stops all of it. Re-running `./infra/06b-aks.sh` also starts a stopped cluster.
+While stopped, the node's disk, the load balancer and the public IPs still bill, about $31/month. Only `99-teardown.sh` stops all of it. Re-running `./infra/legacy/06b-aks.sh` also starts a stopped cluster.
 
 ### Verify phase 6b
 
@@ -611,7 +613,7 @@ To see the app's logs: `kubectl logs deployment/journal-api -n journal --tail 50
 
 ## Credentials
 
-- Nothing in `infra/` contains a secret. Passwords and keys are generated into Key Vault (phases 2 and 4) and are never passed as command-line arguments, which would end up in shell history.
+- Nothing in `infra/legacy/` contains a secret. Passwords and keys are generated into Key Vault (phases 2 and 4) and are never passed as command-line arguments, which would end up in shell history.
 - The container registry has no admin user or password. You push with your Entra sign-in, and the app pulls with its managed identity.
 - The jumpbox's SSH private key exists only in Key Vault. The jumpbox reads database passwords with its own managed identity, so nobody types or copies them.
 - `.env` is git-ignored and excluded from the Docker image by `.dockerignore`.
@@ -621,7 +623,7 @@ To see the app's logs: `kubectl logs deployment/journal-api -n journal --tail 50
 ## Tear down
 
 ```bash
-./infra/99-teardown.sh
+./infra/legacy/99-teardown.sh
 ```
 
 This deletes the resource group and everything in it, **including all journal data**. You must type the group name to confirm. Spending stops once the deletion finishes. If you ran phase 6b, deleting the cluster also deletes `rg-journal-dev-aks-nodes`, and the script prints the kubectl commands to remove the cluster's leftover context.
@@ -642,14 +644,14 @@ This deletes the resource group and everything in it, **including all journal da
 Everything is rebuilt from the repo with the same scripts, in order. Plan about an hour, mostly waiting.
 
 ```bash
-./infra/00-budget.sh
-./infra/01-foundation.sh   # then "Verify phase 1"; re-run if the DNS link is missing
-./infra/02-secrets.sh      # paste the AI provider key at the prompt
-./infra/03-database.sh
-./infra/04-admin.sh
-./infra/05-registry.sh     # needs Docker running
-./infra/06a-container-apps.sh  # Container Apps, or:
-./infra/06b-aks.sh             # AKS
+./infra/legacy/00-budget.sh
+./infra/legacy/01-foundation.sh   # then "Verify phase 1"; re-run if the DNS link is missing
+./infra/legacy/02-secrets.sh      # paste the AI provider key at the prompt
+./infra/legacy/03-database.sh
+./infra/legacy/04-admin.sh
+./infra/legacy/05-registry.sh     # needs Docker running
+./infra/legacy/06a-container-apps.sh  # Container Apps, or:
+./infra/legacy/06b-aks.sh             # AKS
 ```
 
 Run each phase's Verify section before moving on.

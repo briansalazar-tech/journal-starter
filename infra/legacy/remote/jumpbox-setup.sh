@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Runs ON the jumpbox, as root, through `az vm run-command invoke`.
-# infra/04-admin.sh sends it with the settings it needs prepended as
+# infra/legacy/04-admin.sh sends it with the settings it needs prepended as
 # variable assignments; it holds no secrets itself.
 #
 # 1. Installs the PostgreSQL client and two helpers:
@@ -124,7 +124,7 @@ for attempt in $(seq 1 20); do
   fi
   if (( attempt == 20 )); then
     kv-secret "$SECRET_ADMIN" >/dev/null || true
-    echo "still denied after 5 minutes; re-run ./infra/04-admin.sh"
+    echo "still denied after 5 minutes; re-run ./infra/legacy/04-admin.sh"
     exit 1
   fi
   sleep 15

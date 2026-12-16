@@ -1,8 +1,8 @@
 # Building the deployment in the Azure portal
 
-This guide rebuilds what the `infra/` scripts create, by hand in the Azure portal. Each phase matches one script. It lists the portal screens and the values to enter, then explains the concept behind them.
+This guide rebuilds what the `infra/legacy/` scripts create, by hand in the Azure portal. Each phase matches one script. It lists the portal screens and the values to enter, then explains the concept behind them.
 
-It uses the same names as the scripts, so the Verify commands in [README.md](README.md) and `./infra/99-teardown.sh` still work on what you build here.
+It uses the same names as the scripts, so the Verify commands in [README.md](README.md) and `./infra/legacy/99-teardown.sh` still work on what you build here.
 
 Portal labels change from time to time. If a field has moved or been renamed, look for the setting by what it does; the values stay the same.
 
@@ -453,7 +453,7 @@ In the registry, go to **Access control (IAM) → Add role assignment** and assi
 The portal can't build an image from your local code, so this step uses Docker on your machine. The simplest way is the script itself:
 
 ```bash
-./infra/05-registry.sh
+./infra/legacy/05-registry.sh
 ```
 
 It sees that the registry and role assignment already exist and changes neither. It builds the image, smoke-tests it against a throwaway PostgreSQL container, and pushes it.
@@ -722,7 +722,7 @@ Then open **Managed identities → `id-journal-dev-app` → Federated credential
 The Kubernetes objects come from [templates/aks-app.yaml](templates/aks-app.yaml). To fill in your values (client ID, tenant, vault, image tag) without changing anything in Azure, run:
 
 ```bash
-RENDER_ONLY=1 ./infra/06b-aks.sh > aks-app.rendered.yaml
+RENDER_ONLY=1 ./infra/legacy/06b-aks.sh > aks-app.rendered.yaml
 ```
 
 Open the cluster, go to **Kubernetes resources → Workloads → Create → Apply a YAML**, paste the contents of that file, and select **Add**. Then delete the file; it holds no secrets, but it doesn't belong in the repo.
@@ -752,7 +752,7 @@ On the cluster's **Overview**, select **Stop**, and **Start** when you need it a
 Use the script, which works the same for resources created in the portal:
 
 ```bash
-./infra/99-teardown.sh
+./infra/legacy/99-teardown.sh
 ```
 
 To do it in the portal instead:

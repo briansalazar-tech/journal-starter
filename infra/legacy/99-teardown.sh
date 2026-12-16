@@ -40,7 +40,7 @@ az group delete --name "$RG" --yes --no-wait
 echo "Wait for it to finish with: az group wait --deleted --resource-group ${RG}"
 echo
 echo "Key Vault ${KEY_VAULT} stays soft-deleted for ${KV_SOFT_DELETE_DAYS} days, with its secrets."
-echo "Re-running ./infra/02-secrets.sh within that time recovers it."
+echo "Re-running ./infra/legacy/02-secrets.sh within that time recovers it."
 echo "To delete it and its secrets for good instead: az keyvault purge --name ${KEY_VAULT}"
 # Phase 6b's node group (VM, disk, load balancer, IPs) is deleted with the cluster.
 if command -v kubectl >/dev/null 2>&1 && kubectl config get-contexts "$AKS_CLUSTER" >/dev/null 2>&1; then

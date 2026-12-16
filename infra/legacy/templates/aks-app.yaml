@@ -1,8 +1,8 @@
 # Phase 6b: the Journal API on AKS.
 #
-# Applied by infra/06b-aks.sh, which replaces each placeholder in double
+# Applied by infra/legacy/06b-aks.sh, which replaces each placeholder in double
 # underscores (for example the image) with a value from config.sh or Azure. To see the result without changing anything:
-#   RENDER_ONLY=1 ./infra/06b-aks.sh
+#   RENDER_ONLY=1 ./infra/legacy/06b-aks.sh
 #
 # No secret values pass through this file:
 #   - the pods sign in to Entra ID as the app's managed identity (workload
