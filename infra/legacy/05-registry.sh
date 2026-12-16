@@ -45,7 +45,7 @@ if ! docker info >/dev/null 2>&1; then
 fi
 BUILD_ONLY="${BUILD_ONLY:-0}"
 if [[ $BUILD_ONLY != 1 ]] && ! az identity show --resource-group "$RG" --name "$APP_IDENTITY" -o none 2>/dev/null; then
-  echo "Managed identity ${APP_IDENTITY} not found. Run ./infra/02-secrets.sh first." >&2
+  echo "Managed identity ${APP_IDENTITY} not found. Run ./infra/legacy/02-secrets.sh first." >&2
   exit 1
 fi
 
@@ -210,4 +210,4 @@ log "Done"
 az acr repository show --name "$ACR" --image "${IMAGE_REPO}:${IMAGE_TAG}" \
   --query "{image:'${IMAGE_REPO}:${IMAGE_TAG}', digest:digest, created:createdTime}" -o json
 echo
-echo "Next: infra/README.md, 'Verify phase 5'."
+echo "Next: infra/legacy/README.md, 'Verify phase 5'."

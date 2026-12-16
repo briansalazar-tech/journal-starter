@@ -48,6 +48,13 @@ WORKDIR /app
 COPY --from=builder --chown=app:app /app/.venv /app/.venv
 COPY --chown=app:app api ./api
 
+# The commit this image is built from, reported by GET /version. CI passes
+# --build-arg GIT_COMMIT=$GITHUB_SHA. Declared after the dependency and code
+# layers so a new commit doesn't invalidate their cache.
+ARG GIT_COMMIT=unknown
+ENV GIT_COMMIT=${GIT_COMMIT}
+LABEL org.opencontainers.image.revision=${GIT_COMMIT}
+
 USER app
 
 EXPOSE 8000

@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Shared settings and helpers for every infra/ script.
+# Shared settings and helpers for every infra/legacy/ script.
 # This file is sourced by the phase scripts; don't run it directly.
 #
 # Override any setting by exporting it first, for example:
-#   LOCATION=centralus ./infra/01-foundation.sh
+#   LOCATION=centralus ./infra/legacy/01-foundation.sh
 #
 # Runs in Git Bash on Windows, Linux/WSL, the devcontainer, or Azure Cloud Shell.
 

@@ -20,13 +20,13 @@
 #
 # Safe to re-run: existing secrets are kept, never silently rotated (rotating
 # a database password here would lock the app out). To replace the AI API key:
-#   ROTATE_OPENAI_KEY=1 ./infra/02-secrets.sh
+#   ROTATE_OPENAI_KEY=1 ./infra/legacy/02-secrets.sh
 
 # shellcheck source=config.sh
 source "$(dirname "$0")/config.sh"
 
 if ! az network vnet show --resource-group "$RG" --name "$VNET" -o none 2>/dev/null; then
-  echo "Phase 1 resources not found in ${RG}. Run ./infra/01-foundation.sh first." >&2
+  echo "Phase 1 resources not found in ${RG}. Run ./infra/legacy/01-foundation.sh first." >&2
   exit 1
 fi
 
@@ -152,4 +152,4 @@ log "Done. Secrets in ${KEY_VAULT} (names only):"
 az keyvault secret list --vault-name "$KEY_VAULT" \
   --query "[].{name:name, enabled:attributes.enabled, updated:attributes.updated}" -o table
 echo
-echo "Next: infra/README.md, 'Verify phase 2'."
+echo "Next: infra/legacy/README.md, 'Verify phase 2'."

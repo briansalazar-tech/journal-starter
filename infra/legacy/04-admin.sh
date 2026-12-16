@@ -34,18 +34,18 @@ SCHEMA_SQL="${REPO_ROOT}/database_setup.sql"
 # ---------------------------------------------------------------------------
 # Prerequisites from phases 1-3
 VNET_ID="$(az_tsv network vnet show --resource-group "$RG" --name "$VNET" --query id 2>/dev/null)" \
-  || { echo "VNet ${VNET} not found. Run ./infra/01-foundation.sh first." >&2; exit 1; }
+  || { echo "VNet ${VNET} not found. Run ./infra/legacy/01-foundation.sh first." >&2; exit 1; }
 SNET_ADMIN_ID="$(az_tsv network vnet subnet show --resource-group "$RG" --vnet-name "$VNET" \
   --name "$SNET_ADMIN" --query id)"
 KV_ID="$(az_tsv keyvault show --name "$KEY_VAULT" --query id 2>/dev/null)" \
-  || { echo "Key Vault ${KEY_VAULT} not found. Run ./infra/02-secrets.sh first." >&2; exit 1; }
+  || { echo "Key Vault ${KEY_VAULT} not found. Run ./infra/legacy/02-secrets.sh first." >&2; exit 1; }
 for name in "$SECRET_PG_ADMIN_PASSWORD" "$SECRET_PG_APP_PASSWORD"; do
-  secret_exists "$name" || { echo "Secret ${name} not found. Run ./infra/02-secrets.sh first." >&2; exit 1; }
+  secret_exists "$name" || { echo "Secret ${name} not found. Run ./infra/legacy/02-secrets.sh first." >&2; exit 1; }
 done
 PG_STATE="$(az_tsv postgres flexible-server show --resource-group "$RG" --name "$PG_SERVER" \
   --query state 2>/dev/null || true)"
 if [[ $PG_STATE != Ready ]]; then
-  echo "PostgreSQL server ${PG_SERVER} is '${PG_STATE:-missing}', not Ready. Run ./infra/03-database.sh first." >&2
+  echo "PostgreSQL server ${PG_SERVER} is '${PG_STATE:-missing}', not Ready. Run ./infra/legacy/03-database.sh first." >&2
   exit 1
 fi
 PG_FQDN="$(az_tsv postgres flexible-server show --resource-group "$RG" --name "$PG_SERVER" \
@@ -55,7 +55,7 @@ PG_FQDN="$(az_tsv postgres flexible-server show --resource-group "$RG" --name "$
 if [[ $(az_tsv network private-dns link vnet list --resource-group "$RG" --zone-name "$PG_DNS_ZONE" \
       --query "[?virtualNetworkLinkState=='Completed'] | length(@)" 2>/dev/null || echo 0) -eq 0 ]]; then
   echo "Private DNS zone ${PG_DNS_ZONE} isn't linked to ${VNET}, so the VNet can't resolve" >&2
-  echo "${PG_FQDN}. Run ./infra/01-foundation.sh to recreate the link, then re-run this script." >&2
+  echo "${PG_FQDN}. Run ./infra/legacy/01-foundation.sh to recreate the link, then re-run this script." >&2
   exit 1
 fi
 
@@ -129,7 +129,7 @@ else
   read -r size_family size_vcpus size_restrictions <<<"$sku_info"
   if [[ -z $size_family || $size_restrictions != 0 ]]; then
     echo "  ${JUMPBOX_SIZE} isn't available to this subscription in ${LOCATION}." >&2
-    echo "  Re-run with another size, for example JUMPBOX_SIZE=Standard_B1s ./infra/04-admin.sh" >&2
+    echo "  Re-run with another size, for example JUMPBOX_SIZE=Standard_B1s ./infra/legacy/04-admin.sh" >&2
     exit 1
   fi
   read -r quota_used quota_limit <<<"$(az_tsv vm list-usage --location "$LOCATION" \
@@ -144,7 +144,7 @@ else
     echo "  but ${quota_used} of ${quota_limit} are in use. Either:" >&2
     echo "    - re-run with a size from a family you have quota for, listed by:" >&2
     echo "        az vm list-usage -l ${LOCATION} -o table" >&2
-    echo "      for example JUMPBOX_SIZE=Standard_B1s ./infra/04-admin.sh (standardBSFamily), or" >&2
+    echo "      for example JUMPBOX_SIZE=Standard_B1s ./infra/legacy/04-admin.sh (standardBSFamily), or" >&2
     echo "    - request more quota (free): portal > Quotas > Compute > ${size_family}, ${LOCATION}" >&2
     exit 1
   fi
@@ -258,4 +258,4 @@ else
 fi
 
 log "Done"
-echo "Next: infra/README.md, 'Verify phase 4'."
+echo "Next: infra/legacy/README.md, 'Verify phase 4'."

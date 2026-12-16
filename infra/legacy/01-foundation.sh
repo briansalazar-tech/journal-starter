@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Phase 1: network foundation and logging.
 #
-# Creates (all free or near-free; see infra/README.md):
+# Creates (all free or near-free; see infra/legacy/README.md):
 #   - resource provider registrations the later phases need
 #   - a Log Analytics workspace with a daily ingestion cap
 #   - three NSGs, one per tier, with least-privilege inbound rules
@@ -157,4 +157,4 @@ az network vnet subnet list --resource-group "$RG" --vnet-name "$VNET" \
   --query "[].{name:name, prefix:addressPrefix, delegatedTo:delegations[0].serviceName, nsg:networkSecurityGroup.id}" \
   -o table | sed -E 's#/subscriptions/[^ ]*/networkSecurityGroups/##'
 echo
-echo "Next: infra/README.md, 'Verify phase 1'."
+echo "Next: infra/legacy/README.md, 'Verify phase 1'."
