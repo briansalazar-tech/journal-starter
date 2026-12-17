@@ -26,6 +26,12 @@ variable "budget_email" {
   type        = string
 }
 
+variable "alert_email" {
+  description = "Address that receives monitoring alerts. Defaults to budget_email."
+  type        = string
+  default     = null
+}
+
 variable "budget_amount" {
   description = "Monthly budget in USD for this project's two resource groups (the main group and the AKS node group)."
   type        = number
