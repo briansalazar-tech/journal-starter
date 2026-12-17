@@ -1,0 +1,9 @@
+# Helm values for cert-manager (k8s/gateway/install.sh).
+crds:
+  enabled: true
+  keep: true # uninstalling the chart must not delete every Certificate
+config:
+  apiVersion: controller.config.cert-manager.io/v1alpha1
+  kind: ControllerConfiguration
+  # Solve HTTP-01 challenges with a temporary HTTPRoute on our Gateway.
+  enableGatewayAPI: true
