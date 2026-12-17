@@ -1,0 +1,54 @@
+# The API's identity and secrets: who the Pods sign in as, and which Key Vault
+# secrets they may read. Platform-owned: applied by k8s/app/setup.sh as a
+# cluster admin, never by CI. (CI's role in the journal namespace can't change
+# SecretProviderClasses, so a compromised pipeline can't widen what the app
+# reads.)
+#
+# No secret values pass through this file:
+#   - the Pods sign in to Entra ID as id-journal-dev-app through workload
+#     identity (a federated credential trusts this ServiceAccount's tokens)
+#   - the Key Vault CSI driver reads the app's three secrets with that identity
+#     and copies them into the journal-api-secrets Kubernetes Secret, which the
+#     container reads as environment variables
+
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: journal-api
+  namespace: journal
+  annotations:
+    azure.workload.identity/client-id: "__APP_CLIENT_ID__"
+# The API itself never calls the Kubernetes API.
+automountServiceAccountToken: false
+---
+apiVersion: secrets-store.csi.x-k8s.io/v1
+kind: SecretProviderClass
+metadata:
+  name: journal-api-kv
+  namespace: journal
+spec:
+  provider: azure
+  parameters:
+    usePodIdentity: "false"
+    clientID: "__APP_CLIENT_ID__"
+    keyvaultName: "__KEY_VAULT__"
+    tenantId: "__TENANT_ID__"
+    objects: |
+      array:
+        - |
+          objectName: database-url
+          objectType: secret
+        - |
+          objectName: openai-api-key
+          objectType: secret
+        - |
+          objectName: applicationinsights-connection-string
+          objectType: secret
+  # Copied into a Kubernetes Secret only while a Pod mounts this class.
+  secretObjects:
+    - secretName: journal-api-secrets
+      type: Opaque
+      data:
+        - { objectName: database-url, key: DATABASE_URL }
+        - { objectName: openai-api-key, key: OPENAI_API_KEY }
+        - { objectName: applicationinsights-connection-string, key: APPLICATIONINSIGHTS_CONNECTION_STRING }

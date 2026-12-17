@@ -10,9 +10,11 @@ on:
 permissions:
   contents: read
 
+# A newer push to a PR cancels the older run. On main, runs queue instead:
+# cancelling one mid-deploy could leave a rollout half done.
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   lint:
@@ -153,7 +155,7 @@ jobs:
 
   build:
     name: build
-    needs: test
+    needs: [lint, test]
     # Publish only from main, never from PR runs
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
@@ -179,3 +181,71 @@ jobs:
           docker build --build-arg GIT_COMMIT="$GITHUB_SHA" -t "$IMAGE" .
           docker push "$IMAGE"
           echo "Pushed $IMAGE" >> "$GITHUB_STEP_SUMMARY"
+
+  deploy:
+    name: deploy
+    needs: build
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    # Records a GitHub deployment to "production" with this URL. Jobs in an
+    # environment present an environment OIDC subject, which is the one the
+    # Azure identity's second federated credential trusts.
+    environment:
+      name: production
+      url: ${{ vars.PRODUCTION_URL }}
+    timeout-minutes: 15
+    env:
+      ACR_LOGIN_SERVER: ${{ vars.ACR_NAME }}.azurecr.io
+      AKS_NAME: ${{ vars.AKS_NAME }}
+      AKS_RESOURCE_GROUP: ${{ vars.AKS_RESOURCE_GROUP }}
+      PRODUCTION_URL: ${{ vars.PRODUCTION_URL }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Azure login (OIDC)
+        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      # The cluster has no local accounts: kubectl signs in through Entra ID,
+      # with kubelogin reusing the short-lived token from the login above.
+      - name: Install kubectl and kubelogin
+        run: |
+          mkdir -p "$HOME/.local/bin"
+          az aks install-cli --only-show-errors \
+            --install-location "$HOME/.local/bin/kubectl" \
+            --kubelogin-install-location "$HOME/.local/bin/kubelogin"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Get cluster credentials
+        run: |
+          az aks get-credentials --resource-group "$AKS_RESOURCE_GROUP" \
+            --name "$AKS_NAME" --overwrite-existing --only-show-errors
+          kubelogin convert-kubeconfig -l azurecli
+
+      # Applies the release manifests and waits on `kubectl rollout status`;
+      # a rollout that doesn't complete exits non-zero and fails this job.
+      - name: Deploy and wait for the rollout
+        run: bash k8s/app/deploy.sh "$GITHUB_SHA"
+
+      # End to end through the public Gateway and its certificate: the live
+      # API must report the commit this run built.
+      - name: Check /version at the production URL
+        run: |
+          for attempt in $(seq 1 12); do
+            commit="$(curl -sf --max-time 10 "${PRODUCTION_URL}/version" | jq -r .commit || true)"
+            if [[ $commit == "$GITHUB_SHA" ]]; then
+              echo "Production reports ${commit}"
+              echo "Deployed \`${GITHUB_SHA}\` to ${PRODUCTION_URL}" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            echo "Attempt ${attempt}: got '${commit:-no response}'"
+            sleep 5
+          done
+          echo "::error::${PRODUCTION_URL}/version does not report ${GITHUB_SHA}"
+          exit 1

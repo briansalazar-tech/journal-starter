@@ -1,16 +1,18 @@
 #!/usr/bin/env bash
-# Deploy the Journal API to AKS and wait for the rollout.
+# Release the Journal API to AKS and wait for the rollout.
 #
 #   bash k8s/app/deploy.sh <git-commit-sha>
 #
-# The image <ACR>/journal-api:<sha> must already be in the registry. Exits
-# non-zero if the rollout doesn't complete, so CI's deploy job fails with it.
+# The image <ACR>/journal-api:<sha> must already be in the registry, and the
+# platform setup (k8s/app/setup.sh) must have run. Exits non-zero if the
+# rollout doesn't complete, so CI's deploy job fails with it.
 #
-# Settings come from environment variables. Any that are unset are read from
-# Terraform outputs, so a local run needs no setup; CI sets them from
-# repository variables instead:
-#   ACR_LOGIN_SERVER  APP_CLIENT_ID  KEY_VAULT  TENANT_ID
-#   OPENAI_BASE_URL   OPENAI_MODEL   KUBE_CONTEXT (optional)
+# Applies only k8s/app/app.yaml (Deployment, PodDisruptionBudget, Service),
+# which is all CI's namespace-scoped role allows.
+#
+# Settings come from environment variables; ACR_LOGIN_SERVER falls back to
+# Terraform's output for local runs:
+#   ACR_LOGIN_SERVER  OPENAI_BASE_URL  OPENAI_MODEL  KUBE_CONTEXT (optional)
 
 set -euo pipefail
 
@@ -18,11 +20,9 @@ GIT_COMMIT="${1:?usage: deploy.sh <git-commit-sha>}"
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 NS=journal
 
-tf_out() { terraform -chdir="$ROOT/infra/terraform" output -raw "$1"; }
-: "${ACR_LOGIN_SERVER:=$(tf_out acr_login_server)}"
-: "${APP_CLIENT_ID:=$(tf_out app_identity_client_id)}"
-: "${KEY_VAULT:=$(tf_out key_vault_name)}"
-: "${TENANT_ID:=$(tf_out tenant_id)}"
+if [[ -z ${ACR_LOGIN_SERVER:-} ]]; then
+  ACR_LOGIN_SERVER="$(terraform -chdir="$ROOT/infra/terraform" output -raw acr_login_server)"
+fi
 : "${OPENAI_BASE_URL:=https://api.openai.com/v1}"
 : "${OPENAI_MODEL:=gpt-6-luna}"
 
@@ -30,20 +30,12 @@ IMAGE="${ACR_LOGIN_SERVER}/journal-api:${GIT_COMMIT}"
 
 k() { kubectl ${KUBE_CONTEXT:+--context "$KUBE_CONTEXT"} "$@"; }
 
-render() {
-  sed -e "s|__APP_CLIENT_ID__|${APP_CLIENT_ID}|g" \
-      -e "s|__KEY_VAULT__|${KEY_VAULT}|g" \
-      -e "s|__TENANT_ID__|${TENANT_ID}|g" \
-      -e "s|__IMAGE__|${IMAGE}|g" \
-      -e "s|__GIT_COMMIT__|${GIT_COMMIT}|g" \
-      -e "s|__OPENAI_BASE_URL__|${OPENAI_BASE_URL}|g" \
-      -e "s|__OPENAI_MODEL__|${OPENAI_MODEL}|g" \
-      "$1"
-}
-
 echo "==> Deploying ${IMAGE}"
-k apply -f "$ROOT/k8s/namespace.yaml"
-render "$ROOT/k8s/app/app.yaml" | k apply -f -
+sed -e "s|__IMAGE__|${IMAGE}|g" \
+    -e "s|__GIT_COMMIT__|${GIT_COMMIT}|g" \
+    -e "s|__OPENAI_BASE_URL__|${OPENAI_BASE_URL}|g" \
+    -e "s|__OPENAI_MODEL__|${OPENAI_MODEL}|g" \
+    "$ROOT/k8s/app/app.yaml" | k apply -f -
 
 echo "==> Waiting for the rollout"
 if ! k -n "$NS" rollout status deployment/journal-api --timeout=330s; then
