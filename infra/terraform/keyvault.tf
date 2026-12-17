@@ -74,6 +74,13 @@ resource "azurerm_key_vault_secret" "openai_api_key" {
   value_wo_version = 1
   content_type     = "api-key"
   depends_on       = [time_sleep.kv_rbac]
+
+  lifecycle {
+    # Each `az keyvault secret set` makes a new version with its own metadata
+    # (no content type, a file-encoding tag). The key is managed out of band,
+    # so don't fight it over labels.
+    ignore_changes = [content_type, tags]
+  }
 }
 
 resource "azurerm_key_vault_secret" "appinsights_connection_string" {
