@@ -174,3 +174,19 @@ cython_debug/
 local_commands.sh
 # Phase 6b manifest filled in by RENDER_ONLY=1 ./infra/06b-aks.sh (see infra/PORTAL-GUIDE.md)
 *.rendered.yaml
+
+# Terraform
+**/.terraform/*
+*.tfstate
+*.tfstate.*
+*.tfplan
+crash.log
+crash.*.log
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json
+.terraformrc
+terraform.rc
+*.tfvars
+!*.tfvars.example

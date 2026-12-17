@@ -1,0 +1,34 @@
+# What the internet can reach. The API has no user authentication, so the
+# public listener routes exactly one request: GET /version, which Phase 5
+# verification calls. Every other path and method (the journal entries and the
+# AI analysis routes) matches no rule, and Envoy answers 404 without ever
+# reaching the API. Use `kubectl port-forward` for everything else.
+
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: journal-api-public
+  namespace: journal
+spec:
+  parentRefs:
+    - name: journal
+      namespace: gateway
+      sectionName: https
+  hostnames:
+    - "__HOSTNAME__"
+  rules:
+    - matches:
+        - path:
+            type: Exact
+            value: /version
+          method: GET
+      filters:
+        # Browsers that saw this once refuse plain HTTP for a year.
+        - type: ResponseHeaderModifier
+          responseHeaderModifier:
+            set:
+              - name: Strict-Transport-Security
+                value: max-age=31536000
+      backendRefs:
+        - name: journal-api
+          port: 80

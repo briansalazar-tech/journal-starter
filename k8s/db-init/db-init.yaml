@@ -1,0 +1,175 @@
+# Schema Job: applies database_setup.sql and creates the least-privilege
+# journal_app role the API connects as. Runs inside the cluster because the
+# database has no public endpoint; the cluster is the only thing on the
+# network that's allowed to reach it.
+#
+# Applied by k8s/db-init/run.sh, which fills in the __PLACEHOLDERS__ from
+# Terraform outputs. No secret values pass through this file: the Pod signs in
+# to Entra ID as id-journal-dev-dbinit (workload identity), and the Key Vault
+# CSI driver mounts the two database passwords as files.
+
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: journal-db-init
+  namespace: journal
+  annotations:
+    azure.workload.identity/client-id: "__DB_INIT_CLIENT_ID__"
+automountServiceAccountToken: false
+---
+apiVersion: secrets-store.csi.x-k8s.io/v1
+kind: SecretProviderClass
+metadata:
+  name: journal-db-init-kv
+  namespace: journal
+spec:
+  provider: azure
+  parameters:
+    usePodIdentity: "false"
+    clientID: "__DB_INIT_CLIENT_ID__"
+    keyvaultName: "__KEY_VAULT__"
+    tenantId: "__TENANT_ID__"
+    objects: |
+      array:
+        - |
+          objectName: pg-admin-password
+          objectType: secret
+        - |
+          objectName: pg-app-password
+          objectType: secret
+  # No secretObjects: the passwords stay files in this Pod and never become a
+  # Kubernetes Secret that others in the namespace could read.
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: journal-db-init
+  namespace: journal
+spec:
+  backoffLimit: 2 # retries cover a Key Vault role grant that's still propagating
+  activeDeadlineSeconds: 600
+  ttlSecondsAfterFinished: 3600
+  template:
+    metadata:
+      labels:
+        app: journal-db-init
+        azure.workload.identity/use: "true"
+    spec:
+      serviceAccountName: journal-db-init
+      restartPolicy: Never
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 70 # the postgres user in the Alpine image
+        runAsGroup: 70
+        fsGroup: 70
+        seccompProfile: { type: RuntimeDefault }
+
+      initContainers:
+        # PostgreSQL stores passwords as SCRAM-SHA-256 verifiers (RFC 7677).
+        # Sending the verifier instead of the password keeps the password out
+        # of anything the server records about the statement.
+        - name: scram
+          image: python:3.14-alpine@sha256:f7fe79c2ed17558835aaeeaa1a5236a14834ce5341bd1ef89d93646b9feaa7b3
+          command: ["python", "-c"]
+          args:
+            - |
+              import base64, hashlib, hmac, os
+              password = open("/mnt/secrets/pg-app-password", "rb").read()
+              salt, iterations = os.urandom(16), 4096
+              salted = hashlib.pbkdf2_hmac("sha256", password, salt, iterations)
+              client_key = hmac.new(salted, b"Client Key", "sha256").digest()
+              server_key = hmac.new(salted, b"Server Key", "sha256").digest()
+              b64 = lambda d: base64.b64encode(d).decode()
+              verifier = f"SCRAM-SHA-256${iterations}:{b64(salt)}${b64(hashlib.sha256(client_key).digest())}:{b64(server_key)}"
+              with open("/work/app-verifier", "w") as f:
+                  f.write(verifier)
+              print("verifier ready")
+          volumeMounts:
+            - { name: secrets, mountPath: /mnt/secrets, readOnly: true }
+            - { name: work, mountPath: /work }
+          securityContext: &hardened
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+          resources: &small
+            requests: { cpu: 50m, memory: 64Mi }
+            limits: { cpu: 250m, memory: 128Mi }
+
+      containers:
+        - name: psql
+          image: postgres:17-alpine@sha256:af0fdbc877fc571fd90e131fc083cd84b6ab35e2123a34192592c016cffb8428
+          env:
+            - { name: PGHOST, value: "__PG_HOST__" }
+            - { name: PGDATABASE, value: "__PG_DATABASE__" }
+            - { name: PGUSER, value: "__PG_ADMIN__" }
+            - { name: APP_USER, value: "__PG_APP_USER__" }
+            # Same TLS settings as the API: encrypted, and the server's
+            # certificate must chain to a trusted CA and match PGHOST.
+            - { name: PGSSLMODE, value: verify-full }
+            - { name: PGSSLROOTCERT, value: /etc/ssl/certs/ca-certificates.crt }
+            - { name: HOME, value: /tmp }
+          command: ["/bin/sh", "-ec"]
+          args:
+            - |
+              export PGPASSWORD="$(cat /mnt/secrets/pg-admin-password)"
+              export APP_VERIFIER="$(cat /work/app-verifier)"
+
+              echo "== Schema (database_setup.sql)"
+              psql -X -q -v ON_ERROR_STOP=1 -f /sql/database_setup.sql
+
+              echo "== Role ${APP_USER}"
+              psql -X -q -v ON_ERROR_STOP=1 -v app_user="$APP_USER" -v db="$PGDATABASE" <<'SQL'
+              \getenv verifier APP_VERIFIER
+              SELECT NOT EXISTS (SELECT FROM pg_roles WHERE rolname = :'app_user') AS create_role \gset
+              \if :create_role
+                CREATE ROLE :"app_user" LOGIN;
+                \echo created
+              \else
+                \echo exists; password re-applied
+              \endif
+              ALTER ROLE :"app_user" WITH LOGIN PASSWORD :'verifier';
+              -- Exactly what the API needs: connect, and read/write rows in
+              -- entries. No CREATE on the schema (PostgreSQL 15+ default), no
+              -- DDL, no other tables.
+              GRANT CONNECT ON DATABASE :"db" TO :"app_user";
+              GRANT USAGE ON SCHEMA public TO :"app_user";
+              GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE entries TO :"app_user";
+              SQL
+              unset APP_VERIFIER
+
+              echo "== Signing in as ${APP_USER}"
+              PGUSER="$APP_USER" PGPASSWORD="$(cat /mnt/secrets/pg-app-password)" \
+                psql -X -A -t -v ON_ERROR_STOP=1 <<'SQL'
+              SELECT 'connected as:            ' || current_user;
+              SELECT 'TLS:                     ' || version FROM pg_stat_ssl WHERE pid = pg_backend_pid();
+              SELECT 'entries rows:            ' || count(*) FROM entries;
+              SELECT 'select/insert/update/delete on entries: '
+                     || (has_table_privilege('entries', 'SELECT') AND has_table_privilege('entries', 'INSERT')
+                         AND has_table_privilege('entries', 'UPDATE') AND has_table_privilege('entries', 'DELETE'));
+              SELECT 'can create tables:       ' || has_schema_privilege('public', 'CREATE');
+              SELECT 'can create roles or DBs: ' || (rolcreaterole OR rolcreatedb) FROM pg_roles WHERE rolname = current_user;
+              SELECT 'is a server admin:       ' || pg_has_role(current_user, 'azure_pg_admin', 'MEMBER');
+              SQL
+              echo "DB-INIT-OK"
+          volumeMounts:
+            - { name: secrets, mountPath: /mnt/secrets, readOnly: true }
+            - { name: work, mountPath: /work, readOnly: true }
+            - { name: schema, mountPath: /sql, readOnly: true }
+            - { name: tmp, mountPath: /tmp }
+          securityContext: *hardened
+          resources: *small
+
+      volumes:
+        - name: secrets
+          csi:
+            driver: secrets-store.csi.k8s.io
+            readOnly: true
+            volumeAttributes:
+              secretProviderClass: journal-db-init-kv
+        - name: work # holds only the verifier, in memory, for this Pod's life
+          emptyDir: { medium: Memory, sizeLimit: 1Mi }
+        - name: tmp
+          emptyDir: { sizeLimit: 16Mi }
+        - name: schema
+          configMap:
+            name: journal-schema

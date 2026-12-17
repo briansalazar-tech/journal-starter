@@ -1,0 +1,133 @@
+# The Journal API release: Deployment, PodDisruptionBudget and Service.
+#
+# Applied by k8s/app/deploy.sh on every release (from CI's deploy job, or
+# locally), which fills in the __PLACEHOLDERS__. Everything here fits CI's
+# "AKS RBAC Writer" role on the journal namespace. The ServiceAccount and Key
+# Vault mapping it relies on are platform-owned: see identity.yaml.
+#
+# Nodes pull the image with the kubelet identity (AcrPull); no registry
+# password exists. Settings that aren't secret are plain environment
+# variables below.
+
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: journal-api
+  namespace: journal
+  labels:
+    app: journal-api
+spec:
+  # Each replica's pool opens up to 10 connections; the B1ms server allows
+  # about 50, so 2 replicas plus a surge Pod stay well inside it.
+  replicas: 2
+  revisionHistoryLimit: 5
+  # If a new version can't become Ready in time, the rollout is marked failed
+  # and `kubectl rollout status` (CI's deploy job) exits non-zero.
+  progressDeadlineSeconds: 300
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0 # never drop below 2 Ready Pods during a rollout
+  selector:
+    matchLabels:
+      app: journal-api
+  template:
+    metadata:
+      labels:
+        app: journal-api
+        azure.workload.identity/use: "true"
+    spec:
+      serviceAccountName: journal-api
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001 # the image's app user (see Dockerfile)
+        runAsGroup: 10001
+        seccompProfile: { type: RuntimeDefault }
+      terminationGracePeriodSeconds: 30
+      containers:
+        - name: api
+          image: __IMAGE__
+          ports:
+            - name: http
+              containerPort: 8000
+          envFrom:
+            - secretRef:
+                name: journal-api-secrets
+          env:
+            - { name: OPENAI_BASE_URL, value: "__OPENAI_BASE_URL__" }
+            - { name: OPENAI_MODEL, value: "__OPENAI_MODEL__" }
+            - name: POD_NAME
+              valueFrom: { fieldRef: { fieldPath: metadata.name } }
+            # Merged into the OpenTelemetry resource by Resource.create(), so
+            # every trace, log and metric says which commit and Pod produced it.
+            - name: OTEL_RESOURCE_ATTRIBUTES
+              value: "service.version=__GIT_COMMIT__,deployment.environment.name=production,k8s.namespace.name=journal,k8s.pod.name=$(POD_NAME)"
+          # /version answers only after startup has opened the database pool,
+          # and it touches nothing else, so it's a cheap, honest signal for all
+          # three probes. Liveness deliberately doesn't check the database: a
+          # database outage shouldn't make Kubernetes restart healthy Pods.
+          startupProbe:
+            httpGet: { path: /version, port: http }
+            periodSeconds: 3
+            failureThreshold: 40 # up to 2 minutes to start
+          readinessProbe:
+            httpGet: { path: /version, port: http }
+            periodSeconds: 10
+            failureThreshold: 3
+          livenessProbe:
+            httpGet: { path: /version, port: http }
+            periodSeconds: 20
+            failureThreshold: 3
+          resources:
+            requests: { cpu: 100m, memory: 256Mi }
+            limits: { cpu: 500m, memory: 512Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+          volumeMounts:
+            # Mounting the volume is what makes the CSI driver fetch the
+            # secrets and create journal-api-secrets; the files go unused.
+            - { name: secrets-store, mountPath: /mnt/secrets-store, readOnly: true }
+            # The Azure Monitor exporter keeps telemetry it couldn't send yet
+            # under the temp directory; everything else is read-only.
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - name: secrets-store
+          csi:
+            driver: secrets-store.csi.k8s.io
+            readOnly: true
+            volumeAttributes:
+              secretProviderClass: journal-api-kv
+        - name: tmp
+          emptyDir: { sizeLimit: 64Mi }
+---
+# Keeps at least one Pod serving through voluntary disruptions such as node
+# upgrades.
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: journal-api
+  namespace: journal
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app: journal-api
+---
+# Internal only. The Gateway (next step) is the one public entry point, and
+# its HTTPRoute decides which paths are reachable from the internet.
+apiVersion: v1
+kind: Service
+metadata:
+  name: journal-api
+  namespace: journal
+spec:
+  type: ClusterIP
+  selector:
+    app: journal-api
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
