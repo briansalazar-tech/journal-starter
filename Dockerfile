@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 #
-# Production image for the Journal API (Azure Container Apps).
+# Production image for the Journal API (AKS).
 #
 # Build:  docker build -t journal-api .
 # Run:    docker run --rm -p 8000:8000 --env-file .env journal-api
@@ -40,8 +40,10 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PATH="/app/.venv/bin:$PATH"
 
-# Run as an unprivileged user.
-RUN groupadd --system app && useradd --system --gid app --no-create-home app
+# Run as an unprivileged user with a fixed numeric UID, so Kubernetes can
+# verify runAsNonRoot (it can't check a user given only by name).
+RUN groupadd --system --gid 10001 app \
+    && useradd --system --uid 10001 --gid app --no-create-home app
 
 WORKDIR /app
 
@@ -55,11 +57,11 @@ ARG GIT_COMMIT=unknown
 ENV GIT_COMMIT=${GIT_COMMIT}
 LABEL org.opencontainers.image.revision=${GIT_COMMIT}
 
-USER app
+USER 10001:10001
 
 EXPOSE 8000
 
-# Container Apps terminates TLS at its ingress and forwards requests, so trust
+# The Gateway terminates TLS and forwards requests, so trust
 # the X-Forwarded-* headers it adds. No --reload in production.
 CMD ["uvicorn", "api.main:app", "--host", "0.0.0.0", "--port", "8000", \
      "--proxy-headers", "--forwarded-allow-ips", "*"]
