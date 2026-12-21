@@ -1,6 +1,6 @@
 # Azure infrastructure (legacy CLI and Bicep)
 
-> **Archived.** Terraform replaces these scripts. They are kept for reference and still run from this folder, but don't mix them with Terraform: two tools managing the same resources will fight over them.
+> **Archived.** Terraform replaces these scripts: see [infra/README.md](../README.md) for the current runbook. They are kept for reference and still run from this folder, but don't mix them with Terraform: two tools managing the same resources will fight over them.
 
 Phased Azure CLI scripts that deploy the Journal API as two tiers:
 
